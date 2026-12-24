@@ -22,6 +22,7 @@ using S1API.Lifecycle;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes;
 using Il2CppScheduleOne;
+using Il2CppScheduleOne.Core.Items.Framework;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.Effects;
 using Il2CppScheduleOne.Equipping;
@@ -50,7 +51,7 @@ namespace BlueSkyMod
     public partial class Main : MelonMod
     {
         // Bump ModVersion when publishing a new release.
-        public const string ModVersion = "1.9.1";
+        public const string ModVersion = "1.9.2";
         // Build variant is controlled by the `INSTANT_UNLOCK` define in BlueSkyMod_InstantUnlock.csproj.
 #if INSTANT_UNLOCK
         private const string BuildVariant = "InstantUnlock";
@@ -137,14 +138,17 @@ namespace BlueSkyMod
             // Early definition & effect registration (ensures items exist before save load / MP client replication).
             TryPatch(typeof(Registry), "Awake", Type.EmptyTypes, null, new HarmonyMethod(typeof(Registry_Awake_Patch), "Postfix"));
             TryPatch(typeof(ProductManager), "Awake", Type.EmptyTypes, null, new HarmonyMethod(typeof(ProductManager_Awake_Patch), "Postfix"));
-            TryPatch(typeof(ProductManager), "OnStartClient", Type.EmptyTypes, new HarmonyMethod(typeof(ProductManager_OnStartClient_Patch), "Prefix"), null);
             TryPatch(typeof(ProductManager), "CheckDiscovery", new[] { typeof(ItemInstance) }, new HarmonyMethod(typeof(ProductManager_CheckDiscovery_Patch), "Prefix"), null);
+            TryPatch(typeof(ProductManager), "GetEffectsFromIDs", new[] { typeof(List<string>) }, new HarmonyMethod(typeof(ProductManager_GetEffectsFromIDs_Patch), "Prefix"), null);
             TryPatch(typeof(ProductIconManager), "Awake", Type.EmptyTypes, null, new HarmonyMethod(typeof(ProductIconManager_Awake_Patch), "Postfix"));
-            TryPatch(typeof(PropertyUtility), "Awake", Type.EmptyTypes, null, new HarmonyMethod(typeof(PropertyUtility_Awake_Patch), "Postfix"));
-            TryPatch(typeof(PropertyUtility), "GetProperties", new[] { typeof(List<string>) }, new HarmonyMethod(typeof(PropertyUtility_GetProperties_Patch), "Prefix"), null);
+
+            // Localization text overrides for custom items & effect on Schedule I 0.4.8+.
+            TryPatch(typeof(BaseItemDefinition), "get_Name", Type.EmptyTypes, new HarmonyMethod(typeof(BaseItemDefinition_Name_Patch), "Prefix"), null);
+            TryPatch(typeof(BaseItemDefinition), "get_Description", Type.EmptyTypes, new HarmonyMethod(typeof(BaseItemDefinition_Description_Patch), "Prefix"), null);
+            TryPatch(typeof(Effect), "get_Name", Type.EmptyTypes, new HarmonyMethod(typeof(Effect_Name_Patch), "Prefix"), null);
 
             // Mix pricing & late-replicated mix visual flushing.
-            TryPatch(typeof(ProductDefinition), "Initialize", new[] { typeof(List<Effect>), typeof(List<EDrugType>) },
+            TryPatch(typeof(ProductDefinition), "Initialize", new[] { typeof(string), typeof(string), typeof(List<Effect>), typeof(List<EDrugType>) },
                 new HarmonyMethod(typeof(ProductDefinition_Initialize_Patch), "Prefix"),
                 null);
             TryPatch(typeof(MethDefinition), "ApplyAppearanceSettings", Type.EmptyTypes,
@@ -166,8 +170,8 @@ namespace BlueSkyMod
             TryPatch(typeof(LabOven), "Destroy", Type.EmptyTypes, null, new HarmonyMethod(typeof(LabOven_Destroy_Patch), "Postfix"));
 
             // Save/load lifecycle hooks for safe uninstall & save blocking.
-            TryPatch(typeof(LoadManager), "StartGame", new[] { typeof(SaveInfo), typeof(bool), typeof(bool) }, new HarmonyMethod(typeof(LoadManager_StartGame_Patch), "Prefix"), null);
-            TryPatch(typeof(LoadManager), "LoadAsClient", new[] { typeof(string) }, new HarmonyMethod(typeof(LoadManager_LoadAsClient_Patch), "Prefix"), null);
+            TryPatch(typeof(LoadManager), "StartGame", new[] { typeof(SaveInfo), typeof(bool) }, new HarmonyMethod(typeof(LoadManager_StartGame_Patch), "Prefix"), null);
+            TryPatch(typeof(LoadManager), "JoinGame", new[] { typeof(string) }, new HarmonyMethod(typeof(LoadManager_JoinGame_Patch), "Prefix"), null);
             TryPatch(typeof(SaveManager), "Save", new[] { typeof(string) }, new HarmonyMethod(typeof(SaveManager_Save_Patch), "Prefix"), null);
 
             // Custom '99.1% Pure' player & NPC consumption effects.
@@ -206,6 +210,7 @@ namespace BlueSkyMod
                 _suppressInjectionThisLoad = false;
                 _blockGameSavesForUninstall = false;
                 ResetLoadState();
+                ShowPendingUninstallMenuPopup();
             }
         }
 
@@ -223,7 +228,7 @@ namespace BlueSkyMod
             ClearLocalPlayerBlueSkyEffects();
             _definitionsReady                = false;
             _iconsInjectedForManagerId       = 0;
-            _effectRegisteredPropUtilId      = 0;
+            _effectRegisteredProductManagerId = 0;
             _customFallbackAvatarEquipActive = false;
             _cachedFallbackAvatarPath        = null;
             _ovenDefaultShatterColors.Clear();

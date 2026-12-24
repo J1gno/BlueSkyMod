@@ -4,6 +4,7 @@ obj/
 *.dll
 *.pdb
 *.nupkg
+*.zip
 
 # Local developer overrides
 Directory.Build.props.user

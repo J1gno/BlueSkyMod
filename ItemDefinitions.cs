@@ -14,9 +14,13 @@
 
 using System;
 using System.Collections;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
+using UnityEngine.Localization;
 
 using Il2CppScheduleOne;
+using Il2CppScheduleOne.Core.Items.Framework;
+using Il2CppScheduleOne.Core.Localization;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.Economy;
 using Il2CppScheduleOne.Effects;
@@ -48,11 +52,18 @@ namespace BlueSkyMod
         private const float BlueSkyNpcSpeedMultiplier = 1.85f;
         private const float BlueSkyNpcMaxSpeedMult    = 2.5f;
 
+        // Display text constants for Schedule I 0.4.8+ localization overrides.
+        private const string PristinePseudoDisplayName = "Pure Ephedrine";
+        private const string PristinePseudoDescription = "Heavenly quality precursor. Yields Blue Sky Meth.";
+        private const string LiquidBlueDisplayName     = "Liquid Meth (Blue)";
+        private const string BlueSkyDisplayName        = "Blue Sky";
+        private const string BlueSkyEffectDisplayName  = "99.1% Pure";
+
         // Tracks NPCs currently under Blue Sky effects so sequential consumption cleans up cleanly.
         private static readonly System.Collections.Generic.HashSet<int> _blueSkyAffectedNpcIds =
             new System.Collections.Generic.HashSet<int>();
 
-        private static int _effectRegisteredPropUtilId;
+        private static int _effectRegisteredProductManagerId;
 
         public static class Registry_Awake_Patch
         {
@@ -75,32 +86,18 @@ namespace BlueSkyMod
         {
             public static void Postfix(ProductManager __instance)
             {
-                if (_suppressInjectionThisLoad || _definitionsReady || __instance == null || __instance.DefaultMeth == null) return;
+                if (_suppressInjectionThisLoad || __instance == null) return;
                 try
                 {
+                    EnsureBlueSkyEffectInProductManager(GetOrCreateBlueSkyEffect(), __instance);
+
+                    if (_definitionsReady || __instance.DefaultMeth == null) return;
                     if (Singleton<Registry>.Instance == null || Registry.GetItem(BlueSkyIds.VanillaPseudo) == null) return;
                     EnsureCoreDefinitionsCreated(false);
                 }
                 catch (Exception ex)
                 {
                     LogWarnOnce("pm-awake-init", $"Early ProductManager definition setup failed: {ex.Message}");
-                }
-            }
-        }
-
-        public static class ProductManager_OnStartClient_Patch
-        {
-            public static void Prefix(ProductManager __instance)
-            {
-                if (_suppressInjectionThisLoad || _definitionsReady || __instance == null || __instance.DefaultMeth == null) return;
-                try
-                {
-                    if (Singleton<Registry>.Instance == null || Registry.GetItem(BlueSkyIds.VanillaPseudo) == null) return;
-                    EnsureCoreDefinitionsCreated(false);
-                }
-                catch (Exception ex)
-                {
-                    LogWarnOnce("pm-startclient-init", $"Client ProductManager definition setup failed: {ex.Message}");
                 }
             }
         }
@@ -151,18 +148,9 @@ namespace BlueSkyMod
             }
         }
 
-        public static class PropertyUtility_Awake_Patch
+        public static class ProductManager_GetEffectsFromIDs_Patch
         {
-            public static void Postfix(PropertyUtility __instance)
-            {
-                if (_suppressInjectionThisLoad || __instance == null) return;
-                EnsureBlueSkyEffectInPropertyUtility(GetOrCreateBlueSkyEffect(), __instance);
-            }
-        }
-
-        public static class PropertyUtility_GetProperties_Patch
-        {
-            public static void Prefix(PropertyUtility __instance, List<string> __0)
+            public static void Prefix(ProductManager __instance, List<string> __0)
             {
                 if (_suppressInjectionThisLoad || __instance == null || __0 == null) return;
                 try
@@ -171,15 +159,66 @@ namespace BlueSkyMod
                     {
                         if (string.Equals(__0[i], BlueSkyIds.BlueSkyEffect, StringComparison.OrdinalIgnoreCase))
                         {
-                            EnsureBlueSkyEffectInPropertyUtility(GetOrCreateBlueSkyEffect(), __instance);
+                            EnsureBlueSkyEffectInProductManager(GetOrCreateBlueSkyEffect(), __instance);
                             return;
                         }
                     }
                 }
                 catch (Exception ex)
                 {
-                    LogWarnOnce("prop-util-get", $"Ensuring '99.1% Pure' in PropertyUtility failed: {ex.Message}");
+                    LogWarnOnce("pm-get-effects", $"Ensuring '99.1% Pure' in ProductManager failed: {ex.Message}");
                 }
+            }
+        }
+
+        public static class BaseItemDefinition_Name_Patch
+        {
+            public static bool Prefix(BaseItemDefinition __instance, ref string __result)
+            {
+                if (__instance == null) return true;
+                if (PristinePseudo != null && __instance == (BaseItemDefinition)PristinePseudo)
+                {
+                    __result = PristinePseudoDisplayName;
+                    return false;
+                }
+                if (LiquidBlue != null && __instance == (BaseItemDefinition)LiquidBlue)
+                {
+                    __result = LiquidBlueDisplayName;
+                    return false;
+                }
+                if (BlueSky != null && __instance == (BaseItemDefinition)BlueSky)
+                {
+                    __result = BlueSkyDisplayName;
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        public static class BaseItemDefinition_Description_Patch
+        {
+            public static bool Prefix(BaseItemDefinition __instance, ref string __result)
+            {
+                if (__instance == null) return true;
+                if (PristinePseudo != null && __instance == (BaseItemDefinition)PristinePseudo)
+                {
+                    __result = PristinePseudoDescription;
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        public static class Effect_Name_Patch
+        {
+            public static bool Prefix(Effect __instance, ref string __result)
+            {
+                if (_blueSkyEffect != null && __instance == _blueSkyEffect)
+                {
+                    __result = BlueSkyEffectDisplayName;
+                    return false;
+                }
+                return true;
             }
         }
 
@@ -187,16 +226,19 @@ namespace BlueSkyMod
         // before Schedule I's ProductDefinition.Initialize computes MarketValue.
         public static class ProductDefinition_Initialize_Patch
         {
-            public static void Prefix(ProductDefinition __instance, List<Effect> __0)
+            public static void Prefix(ProductDefinition __instance, string __1, List<Effect> __2)
             {
-                if (_suppressInjectionThisLoad || __instance == null || __0 == null) return;
-                if (__instance.ID == BlueSkyIds.BlueSky || !TryCast(__instance, out MethDefinition _)) return;
+                if (_suppressInjectionThisLoad || __instance == null || __2 == null) return;
+                if (string.Equals(__1, BlueSkyIds.BlueSky, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(__instance.ID, BlueSkyIds.BlueSky, StringComparison.OrdinalIgnoreCase) ||
+                    !TryCast(__instance, out MethDefinition _))
+                    return;
 
                 try
                 {
-                    for (int i = 0; i < __0.Count; i++)
+                    for (int i = 0; i < __2.Count; i++)
                     {
-                        var e = __0[i];
+                        var e = __2[i];
                         if (e != null && string.Equals(e.ID, BlueSkyIds.BlueSkyEffect, StringComparison.OrdinalIgnoreCase))
                         {
                             __instance.BasePrice         = BlueSkyMixBasePrice;
@@ -313,14 +355,14 @@ namespace BlueSkyMod
 
             PristinePseudo = UnityEngine.Object.Instantiate<QualityItemDefinition>(basePseudo);
             UnityEngine.Object.DontDestroyOnLoad(PristinePseudo);
-            PristinePseudo.name              = "Pure Ephedrine";
-            PristinePseudo.Name              = "Pure Ephedrine";
-            PristinePseudo.ID                = BlueSkyIds.PristinePseudo;
-            PristinePseudo.Description       = "Heavenly quality precursor. Yields Blue Sky Meth.";
+            PristinePseudo.name              = PristinePseudoDisplayName;
+            PristinePseudo._legacyName       = PristinePseudoDisplayName;
+            PristinePseudo._legacyDescription = PristinePseudoDescription;
+            PristinePseudo._id               = BlueSkyIds.PristinePseudo;
             PristinePseudo.BasePurchasePrice = 150f;
             PristinePseudo.StackLimit        = 50;
             PristinePseudo.DefaultQuality    = EQuality.Heavenly;
-            PristinePseudo.Icon              = TintIcon(basePseudo.Icon, PureEphedrinePillColor, true);
+            PristinePseudo._icon             = TintIcon(basePseudo.Icon, PureEphedrinePillColor, true);
             PristinePseudo.AvailableInDemo   = true;
             // Standard build inherits vanilla Pseudo's unlock rank; InstantUnlock clears rank gating.
 #if INSTANT_UNLOCK
@@ -379,13 +421,13 @@ namespace BlueSkyMod
             }
 
             UnityEngine.Object.DontDestroyOnLoad(LiquidBlue);
-            LiquidBlue.name            = "Liquid Meth (Blue)";
-            LiquidBlue.Name            = "Liquid Meth (Blue)";
-            LiquidBlue.ID              = BlueSkyIds.LiquidBlue;
+            LiquidBlue.name            = LiquidBlueDisplayName;
+            LiquidBlue._legacyName     = LiquidBlueDisplayName;
+            LiquidBlue._id             = BlueSkyIds.LiquidBlue;
             LiquidBlue.AvailableInDemo = true;
 
             ItemDefinition babyBlue = Registry.GetItem(BlueSkyIds.VanillaBabyBlue);
-            LiquidBlue.Icon = (babyBlue != null && babyBlue.Icon != null)
+            LiquidBlue._icon = (babyBlue != null && babyBlue.Icon != null)
                 ? babyBlue.Icon
                 : TintIcon(originalDef.Icon, BlueLiquidColor);
 
@@ -425,13 +467,15 @@ namespace BlueSkyMod
         {
             BlueSky = UnityEngine.Object.Instantiate<MethDefinition>(pm.DefaultMeth);
             UnityEngine.Object.DontDestroyOnLoad(BlueSky);
-            BlueSky.name              = "Blue Sky";
-            BlueSky.Name              = "Blue Sky";
-            BlueSky.ID                = BlueSkyIds.BlueSky;
+            BlueSky.name              = BlueSkyDisplayName;
+            BlueSky._legacyName       = BlueSkyDisplayName;
+            BlueSky._isCustomProduct  = true;
+            BlueSky._productName      = BlueSkyDisplayName;
+            BlueSky._id               = BlueSkyIds.BlueSky;
             BlueSky.BasePrice         = BlueSkyBasePrice;
             BlueSky.MarketValue       = BlueSkyBasePrice;
             BlueSky.BaseAddictiveness = BlueSkyBaseAddictiveness;
-            BlueSky.Icon              = TintIcon(pm.DefaultMeth.Icon, CyanCrystalColor);
+            BlueSky._icon             = TintIcon(pm.DefaultMeth.Icon, CyanCrystalColor);
             BlueSky.AvailableInDemo   = true;
 
             var newSettings = new MethAppearanceSettings(CyanCrystalColor, BlueSkySecondaryColor);
@@ -472,7 +516,8 @@ namespace BlueSkyMod
                 UnityEngine.Object.DontDestroyOnLoad(effect);
                 effect.name                         = BlueSkyIds.BlueSkyEffect;
                 effect.ID                           = BlueSkyIds.BlueSkyEffect;
-                effect.Name                         = "99.1% Pure";
+                effect._name                        = BlueSkyEffectDisplayName;
+                effect._localizedName               = new LocalizedString();
                 effect.Description                  = "Walter's signature 99.1% chemically pure formula. Triggers an intense euphoric rush, hyper-focus, blazing speed, and glowing blue eyes.";
                 effect.Tier                         = 5;
                 effect.Addictiveness                = 1.0f;
@@ -496,41 +541,49 @@ namespace BlueSkyMod
             return _blueSkyEffect;
         }
 
-        private static void EnsureBlueSkyEffectInPropertyUtility(Effect effect, PropertyUtility pu = null)
+        private static void EnsureBlueSkyEffectInProductManager(Effect effect, ProductManager pm = null)
         {
             if (effect == null) return;
             try
             {
-                if (pu == null) pu = Singleton<PropertyUtility>.Instance;
-                if (pu == null) return;
+                if (pm == null) pm = NetworkSingleton<ProductManager>.Instance;
+                if (pm == null) return;
 
-                int puId = pu.GetInstanceID();
-                var dict = pu.PropertiesDict;
-                if (puId == _effectRegisteredPropUtilId && dict != null && dict.ContainsKey(effect.ID))
-                    return;
+                int pmId = pm.GetInstanceID();
+                var current = pm._allEffects;
+                int count = current != null ? current.Length : 0;
 
-                if (dict != null && !dict.ContainsKey(effect.ID))
-                    dict[effect.ID] = effect;
-
-                if (pu.AllProperties != null)
+                if (pmId == _effectRegisteredProductManagerId && count > 0)
                 {
-                    bool found = false;
-                    for (int i = 0; i < pu.AllProperties.Count; i++)
+                    for (int i = 0; i < count; i++)
                     {
-                        var e = pu.AllProperties[i];
+                        var e = current[i];
                         if (e != null && string.Equals(e.ID, effect.ID, StringComparison.OrdinalIgnoreCase))
-                        {
-                            found = true;
-                            break;
-                        }
+                            return;
                     }
-                    if (!found)
-                        pu.AllProperties.Add(effect);
                 }
 
-                _effectRegisteredPropUtilId = puId;
+                for (int i = 0; i < count; i++)
+                {
+                    var e = current[i];
+                    if (e != null && string.Equals(e.ID, effect.ID, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _effectRegisteredProductManagerId = pmId;
+                        return;
+                    }
+                }
+
+                var updated = new Il2CppReferenceArray<Effect>(count + 1);
+                for (int i = 0; i < count; i++)
+                    updated[i] = current[i];
+                updated[count] = effect;
+                pm._allEffects = updated;
+                _effectRegisteredProductManagerId = pmId;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogWarnOnce("pm-effect-catalog", $"Registering '99.1% Pure' in ProductManager._allEffects failed: {ex.Message}");
+            }
         }
 
         private static void EnsureBlueSkyEffectInMethMixMap(Effect effect, ProductManager pm = null)
@@ -570,7 +623,7 @@ namespace BlueSkyMod
             var effect = GetOrCreateBlueSkyEffect();
             if (effect == null) return;
 
-            EnsureBlueSkyEffectInPropertyUtility(effect);
+            EnsureBlueSkyEffectInProductManager(effect, pm);
             EnsureBlueSkyEffectInMethMixMap(effect, pm);
 
             var props = BlueSky.Properties;
@@ -623,11 +676,36 @@ namespace BlueSkyMod
                     if (BlueSky != null)
                     {
                         pm.AllProducts?.Remove(BlueSky);
-                        pm.ProductNames?.Remove(BlueSky.Name);
-                        var prices = pm.ProductPrices;
+                        pm._productNames?.Remove(BlueSky.Name);
+                        var prices = pm._productPrices;
                         if (prices != null && prices.ContainsKey(BlueSky))
                             prices.Remove(BlueSky);
                     }
+
+                    var allEffects = pm._allEffects;
+                    if (allEffects != null && allEffects.Length > 0)
+                    {
+                        var kept = new System.Collections.Generic.List<Effect>(allEffects.Length);
+                        bool removedAny = false;
+                        for (int i = 0; i < allEffects.Length; i++)
+                        {
+                            var e = allEffects[i];
+                            if (e != null && string.Equals(e.ID, BlueSkyIds.BlueSkyEffect, StringComparison.OrdinalIgnoreCase))
+                            {
+                                removedAny = true;
+                                continue;
+                            }
+                            kept.Add(e);
+                        }
+                        if (removedAny)
+                        {
+                            var rebuilt = new Il2CppReferenceArray<Effect>(kept.Count);
+                            for (int i = 0; i < kept.Count; i++)
+                                rebuilt[i] = kept[i];
+                            pm._allEffects = rebuilt;
+                        }
+                    }
+                    _effectRegisteredProductManagerId = 0;
 
                     var mixEffects = pm.GetMixerMap(EDrugType.Methamphetamine)?.Effects;
                     if (mixEffects != null)
@@ -641,28 +719,6 @@ namespace BlueSkyMod
                         }
                     }
                 }
-            }
-            catch { }
-
-            try
-            {
-                var pu = Singleton<PropertyUtility>.Instance;
-                if (pu == null) return;
-
-                if (pu.AllProperties != null)
-                {
-                    for (int i = pu.AllProperties.Count - 1; i >= 0; i--)
-                    {
-                        var e = pu.AllProperties[i];
-                        if (e != null && string.Equals(e.ID, BlueSkyIds.BlueSkyEffect, StringComparison.OrdinalIgnoreCase))
-                            pu.AllProperties.RemoveAt(i);
-                    }
-                }
-
-                var dict = pu.PropertiesDict;
-                if (dict != null && dict.ContainsKey(BlueSkyIds.BlueSkyEffect))
-                    dict.Remove(BlueSkyIds.BlueSkyEffect);
-                _effectRegisteredPropUtilId = 0;
             }
             catch { }
         }
@@ -1018,10 +1074,10 @@ namespace BlueSkyMod
 
             if (pm.AllProducts != null && !pm.AllProducts.Contains(product))
                 pm.AllProducts.Add(product);
-            if (pm.ProductNames != null && !pm.ProductNames.Contains(product.Name))
-                pm.ProductNames.Add(product.Name);
+            if (pm._productNames != null && !pm._productNames.Contains(product.Name))
+                pm._productNames.Add(product.Name);
 
-            var prices = pm.ProductPrices;
+            var prices = pm._productPrices;
             if (prices != null && !prices.ContainsKey(product))
                 prices.Add(product, product.MarketValue);
         }
@@ -1061,7 +1117,10 @@ namespace BlueSkyMod
 
                 UnityEngine.Object.DontDestroyOnLoad(_labRecipe);
                 _labRecipe.name             = BlueSkyIds.LabRecipe;
-                _labRecipe.RecipeTitle      = "Blue Meth";
+                var recipeTitle = new LocalizableString();
+                recipeTitle.SetNonLocalizedString("Blue Meth");
+                recipeTitle.SetMode(LocalizableString.EMode.NonLocalized);
+                _labRecipe._recipeTitle     = recipeTitle;
                 _labRecipe.CookTime_Mins    = 300;
                 _labRecipe.Unlocked         = true;
                 _labRecipe.FinalLiquidColor = BlueLiquidColor;
