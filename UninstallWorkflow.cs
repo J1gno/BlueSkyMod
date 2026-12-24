@@ -13,7 +13,6 @@ using System;
 using System.Collections;
 using System.IO;
 using System.Threading.Tasks;
-using HarmonyLib;
 using MelonLoader;
 using MelonLoader.Utils;
 using UnityEngine;
@@ -22,6 +21,7 @@ using UnityEngine.Events;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.Persistence;
 using Il2CppScheduleOne.Product;
+using Il2CppScheduleOne.UI.MainMenu;
 using S1Console = Il2CppScheduleOne.Console;
 
 namespace BlueSkyMod
@@ -139,7 +139,10 @@ namespace BlueSkyMod
             }
         }
 
-        public static class LoadManager_LoadAsClient_Patch
+        private static string _pendingMenuPopupTitle;
+        private static string _pendingMenuPopupBody;
+
+        public static class LoadManager_JoinGame_Patch
         {
             public static void Prefix()
             {
@@ -356,34 +359,48 @@ namespace BlueSkyMod
 
             try
             {
-                var exitMethod = AccessTools.Method(typeof(LoadManager), "ExitToMenu");
-                if (exitMethod == null) return;
-
-                var prms = exitMethod.GetParameters();
-                var callArgs = new object[prms.Length];
-                for (int i = 0; i < prms.Length; i++)
-                {
-                    Type pt = prms[i].ParameterType;
-                    if (pt.Name == "Data" && pt.DeclaringType?.Name == "MainMenuPopup")
-                    {
-                        var ctor = pt.GetConstructor(new[] { typeof(string), typeof(string), typeof(bool) });
-                        if (ctor != null)
-                        {
-                            string popupBody =
-                                "Save cleaned & backed up!\n" +
-                                $"Close game & remove {ModFileName}.\n" +
-                                "Backup: UserData\\BlueSkyMod_Backups";
-                            callArgs[i] = ctor.Invoke(new object[] { "Blue Sky Mod Cleaned", popupBody, false });
-                            continue;
-                        }
-                    }
-                    callArgs[i] = pt.IsValueType ? Activator.CreateInstance(pt) : null;
-                }
-                exitMethod.Invoke(lm, callArgs);
+                _pendingMenuPopupTitle = "Blue Sky Mod Cleaned";
+                _pendingMenuPopupBody =
+                    "Save cleaned & backed up!\n" +
+                    $"Close game & remove {ModFileName}.\n" +
+                    "Backup: UserData\\BlueSkyMod_Backups";
+                lm.ExitToMenu(false);
             }
             catch (Exception ex)
             {
+                _pendingMenuPopupTitle = null;
+                _pendingMenuPopupBody = null;
                 LogWarn($"Could not automatically return to menu ({ex.Message}) — please close the game WITHOUT saving.");
+            }
+        }
+
+        private static void ShowPendingUninstallMenuPopup()
+        {
+            if (string.IsNullOrEmpty(_pendingMenuPopupTitle)) return;
+
+            string title = _pendingMenuPopupTitle;
+            string body  = _pendingMenuPopupBody;
+            _pendingMenuPopupTitle = null;
+            _pendingMenuPopupBody  = null;
+
+            MelonCoroutines.Start(ShowUninstallMenuPopupRoutine(title, body));
+        }
+
+        private static IEnumerator ShowUninstallMenuPopupRoutine(string title, string body)
+        {
+            yield return null;
+            float waited = 0f;
+            while (waited < 5f)
+            {
+                var popup = Singleton<MainMenuPopup>.Instance;
+                if (popup != null && popup.Screen != null)
+                {
+                    try { popup.Open(title, body, false); }
+                    catch (Exception ex) { LogWarn($"Could not show uninstall popup: {ex.Message}"); }
+                    yield break;
+                }
+                waited += Time.unscaledDeltaTime;
+                yield return null;
             }
         }
 

@@ -125,13 +125,13 @@ namespace BlueSkyMod
             try
             {
                 if (BlueSky != null && BlueSky.Icon == null && pm?.DefaultMeth?.Icon != null)
-                    BlueSky.Icon = TintIcon(pm.DefaultMeth.Icon, CyanCrystalColor);
+                    BlueSky._icon = TintIcon(pm.DefaultMeth.Icon, CyanCrystalColor);
 
                 if (PristinePseudo != null && PristinePseudo.Icon == null)
                 {
                     var basePseudo = Registry.GetItem(BlueSkyIds.VanillaPseudo);
                     if (basePseudo != null && basePseudo.Icon != null)
-                        PristinePseudo.Icon = TintIcon(basePseudo.Icon, PureEphedrinePillColor, true);
+                        PristinePseudo._icon = TintIcon(basePseudo.Icon, PureEphedrinePillColor, true);
                 }
 
                 if (LiquidBlue != null && LiquidBlue.Icon == null)
@@ -139,13 +139,13 @@ namespace BlueSkyMod
                     var babyBlue = Registry.GetItem(BlueSkyIds.VanillaBabyBlue);
                     if (babyBlue != null && babyBlue.Icon != null)
                     {
-                        LiquidBlue.Icon = babyBlue.Icon;
+                        LiquidBlue._icon = babyBlue.Icon;
                     }
                     else
                     {
                         var original = Registry.GetItem(BlueSkyIds.VanillaLiquidMeth);
                         if (original != null && original.Icon != null)
-                            LiquidBlue.Icon = TintIcon(original.Icon, BlueLiquidColor);
+                            LiquidBlue._icon = TintIcon(original.Icon, BlueLiquidColor);
                     }
                 }
             }

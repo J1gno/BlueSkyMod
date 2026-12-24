@@ -3,8 +3,8 @@
 A MelonLoader (IL2CPP) mod for **Schedule I** that adds a full **Blue Sky Meth** production chain, custom **99.1% Pure** effect, synced multiplayer held-item/avatar visuals, and a built-in save cleaner for safe mod uninstallation.
 
 - **Author:** J1gno
-- **Target Branch:** Schedule I IL2CPP (main Steam branch)
-- **Dependency:** [S1API (Forked)](https://www.nexusmods.com/schedule1/mods/1194) (`S1API.Il2Cpp.MelonLoader.dll`) + MelonLoader
+- **Target Branch:** Schedule I `0.4.8` IL2CPP (main Steam branch)
+- **Dependency:** [S1API (Forked)](https://www.nexusmods.com/schedule1/mods/1194) `3.3.0+` (`S1API.Il2Cpp.MelonLoader.dll` + `Plugins` + `UserLibs`) + MelonLoader
 
 ---
 
