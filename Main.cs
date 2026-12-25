@@ -16,6 +16,8 @@ using System.Reflection;
 using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
+using UnityEngine.Localization;
+using UnityEngine.Localization.Settings;
 using S1API.Console;
 using S1API.Lifecycle;
 
@@ -24,6 +26,7 @@ using Il2CppInterop.Runtime.InteropTypes;
 using Il2CppScheduleOne;
 using Il2CppScheduleOne.Core.Items.Framework;
 using Il2CppScheduleOne.DevUtilities;
+using Il2CppScheduleOne.Economy;
 using Il2CppScheduleOne.Effects;
 using Il2CppScheduleOne.Equipping;
 using Il2CppScheduleOne.ItemFramework;
@@ -35,6 +38,7 @@ using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.Product;
 using Il2CppScheduleOne.StationFramework;
 using Il2CppScheduleOne.Storage;
+using Il2CppScheduleOne.UI.Phone.Delivery;
 using Il2CppScheduleOne.UI.Stations;
 using Il2CppSystem.Collections.Generic;
 using S1Avatar = Il2CppScheduleOne.AvatarFramework.Avatar;
@@ -51,7 +55,7 @@ namespace BlueSkyMod
     public partial class Main : MelonMod
     {
         // Bump ModVersion when publishing a new release.
-        public const string ModVersion = "1.9.2";
+        public const string ModVersion = "1.9.3";
         // Build variant is controlled by the `INSTANT_UNLOCK` define in BlueSkyMod_InstantUnlock.csproj.
 #if INSTANT_UNLOCK
         private const string BuildVariant = "InstantUnlock";
@@ -141,11 +145,16 @@ namespace BlueSkyMod
             TryPatch(typeof(ProductManager), "CheckDiscovery", new[] { typeof(ItemInstance) }, new HarmonyMethod(typeof(ProductManager_CheckDiscovery_Patch), "Prefix"), null);
             TryPatch(typeof(ProductManager), "GetEffectsFromIDs", new[] { typeof(List<string>) }, new HarmonyMethod(typeof(ProductManager_GetEffectsFromIDs_Patch), "Prefix"), null);
             TryPatch(typeof(ProductIconManager), "Awake", Type.EmptyTypes, null, new HarmonyMethod(typeof(ProductIconManager_Awake_Patch), "Postfix"));
+            if (PatchRpcLogicMethods(typeof(ProductManager), "RpcLogic___SetProductDiscovered", "SetProductDiscovered", new HarmonyMethod(typeof(ProductManager_SetProductDiscovered_Patch), "Prefix")) == 0)
+                LogWarn("ProductManager.SetProductDiscovered not found — co-op Blue Sky discovery consistency hook not applied.");
 
-            // Localization text overrides for custom items & effect on Schedule I 0.4.8+.
+            // Localization text overrides & live locale change tracking on Schedule I 0.4.8+.
             TryPatch(typeof(BaseItemDefinition), "get_Name", Type.EmptyTypes, new HarmonyMethod(typeof(BaseItemDefinition_Name_Patch), "Prefix"), null);
             TryPatch(typeof(BaseItemDefinition), "get_Description", Type.EmptyTypes, new HarmonyMethod(typeof(BaseItemDefinition_Description_Patch), "Prefix"), null);
             TryPatch(typeof(Effect), "get_Name", Type.EmptyTypes, new HarmonyMethod(typeof(Effect_Name_Patch), "Prefix"), null);
+            TryPatch(typeof(LocalizationSettings), "SetSelectedLocale", new[] { typeof(Locale) }, null, new HarmonyMethod(typeof(LocalizationSettings_LocaleChanged_Patch), "Postfix"));
+            TryPatch(typeof(LocalizationSettings), "InvokeSelectedLocaleChanged", new[] { typeof(Locale) }, null, new HarmonyMethod(typeof(LocalizationSettings_LocaleChanged_Patch), "Postfix"));
+            RefreshActiveLocale();
 
             // Mix pricing & late-replicated mix visual flushing.
             TryPatch(typeof(ProductDefinition), "Initialize", new[] { typeof(string), typeof(string), typeof(List<Effect>), typeof(List<EDrugType>) },
@@ -157,6 +166,7 @@ namespace BlueSkyMod
 
             // Station recipes, world/stored/held visuals, multiplayer third-person equippables, and lab oven shatter visuals.
             TryPatch(typeof(StationRecipeField), "Load", new[] { typeof(StationRecipeFieldData) }, new HarmonyMethod(typeof(StationRecipeField_Load_Patch), "Prefix"), null);
+            TryPatch(typeof(ConfigurationReplicator), "OnLoadingDone", Type.EmptyTypes, new HarmonyMethod(typeof(Main), nameof(ReceiveRecipeFieldPrefix)), null);
             TryPatch(typeof(LiquidMeth_StationItem), "Initialize", null, null, new HarmonyMethod(typeof(LiquidVisual_Initialize_Patch), "Postfix"));
             TryPatch(typeof(StoredItem), "InitializeStoredItem", new[] { typeof(StorableItemInstance), typeof(StorageGrid), typeof(Vector2), typeof(float) }, null, new HarmonyMethod(typeof(StoredItem_Initialize_Patch), "Postfix"));
             TryPatch(typeof(Equippable_Viewmodel), "Equip", new[] { typeof(ItemInstance) }, null, new HarmonyMethod(typeof(Equippable_Equip_Patch), "Postfix"));
@@ -168,6 +178,10 @@ namespace BlueSkyMod
                 new HarmonyMethod(typeof(LabOven_Shatter_Patch), "Prefix"),
                 new HarmonyMethod(typeof(LabOven_Shatter_Patch), "Postfix"));
             TryPatch(typeof(LabOven), "Destroy", Type.EmptyTypes, null, new HarmonyMethod(typeof(LabOven_Destroy_Patch), "Postfix"));
+
+            // Supplier phone ordering (Messages dead drops & Delivery App).
+            TryPatch(typeof(DeliveryShop), "Initialize", Type.EmptyTypes, new HarmonyMethod(typeof(DeliveryShop_Initialize_Patch), "Prefix"), null);
+            TryPatch(typeof(Supplier), "DeaddropRequested", Type.EmptyTypes, new HarmonyMethod(typeof(Supplier_DeaddropRequested_Patch), "Prefix"), null);
 
             // Save/load lifecycle hooks for safe uninstall & save blocking.
             TryPatch(typeof(LoadManager), "StartGame", new[] { typeof(SaveInfo), typeof(bool) }, new HarmonyMethod(typeof(LoadManager_StartGame_Patch), "Prefix"), null);
@@ -229,12 +243,14 @@ namespace BlueSkyMod
             _definitionsReady                = false;
             _iconsInjectedForManagerId       = 0;
             _effectRegisteredProductManagerId = 0;
+            _unlockableAddedForLevelManagerId = 0;
             _customFallbackAvatarEquipActive = false;
             _cachedFallbackAvatarPath        = null;
             _ovenDefaultShatterColors.Clear();
             _blueSkyAffectedNpcIds.Clear();
             _pendingAvatarEquips.Clear();
             _warnedKeys.Clear();
+            RemovePristinePseudoFromSupplierDatas();
         }
 
         private static void CacheReflectionMetadata()
@@ -320,6 +336,7 @@ namespace BlueSkyMod
                     yield return null;
                 }
 
+                RefreshActiveLocale();
                 EnsureCoreDefinitionsCreated(false);
                 TryDiscoverExistingBlueSky(NetworkSingleton<ProductManager>.Instance);
 
@@ -376,7 +393,11 @@ namespace BlueSkyMod
 
         private static bool IconManagerReady()
         {
-            try { return Singleton<ProductIconManager>.Instance != null; }
+            try
+            {
+                var im = Singleton<ProductIconManager>.Instance;
+                return im != null && im.IconGenerator != null && Singleton<IconGenerator>.Instance != null;
+            }
             catch (Exception ex)
             {
                 LogWarnOnce("icon-ready", $"ProductIconManager not ready yet ({ex.GetType().Name}: {ex.Message}); still waiting.");
