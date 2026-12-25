@@ -17,6 +17,7 @@ using System.Collections;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.Localization;
+using UnityEngine.Localization.Settings;
 
 using Il2CppScheduleOne;
 using Il2CppScheduleOne.Core.Items.Framework;
@@ -29,15 +30,19 @@ using Il2CppScheduleOne.FX;
 using Il2CppScheduleOne.ItemFramework;
 using Il2CppScheduleOne.Levelling;
 using Il2CppScheduleOne.NPCs;
+using Il2CppScheduleOne.NPCs.Framework;
 using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.Product;
 using Il2CppScheduleOne.StationFramework;
 using Il2CppScheduleOne.Storage;
 using Il2CppScheduleOne.Tools;
+using Il2CppScheduleOne.UI.Phone;
+using Il2CppScheduleOne.UI.Phone.Delivery;
 using Il2CppScheduleOne.UI.Shop;
 using Il2CppScheduleOne.UI.Stations;
 using Il2CppScheduleOne.VoiceOver;
 using Il2CppSystem.Collections.Generic;
+using UnityEngine.Events;
 using S1Avatar = Il2CppScheduleOne.AvatarFramework.Avatar;
 using S1Npc = Il2CppScheduleOne.NPCs.NPC;
 
@@ -52,18 +57,94 @@ namespace BlueSkyMod
         private const float BlueSkyNpcSpeedMultiplier = 1.85f;
         private const float BlueSkyNpcMaxSpeedMult    = 2.5f;
 
-        // Display text constants for Schedule I 0.4.8+ localization overrides.
-        private const string PristinePseudoDisplayName = "Pure Ephedrine";
-        private const string PristinePseudoDescription = "Heavenly quality precursor. Yields Blue Sky Meth.";
-        private const string LiquidBlueDisplayName     = "Liquid Meth (Blue)";
-        private const string BlueSkyDisplayName        = "Blue Sky";
-        private const string BlueSkyEffectDisplayName  = "99.1% Pure";
+        // Active localized display strings (updated automatically when Schedule I changes locale).
+        private static BlueSkyStrings _activeStrings = BlueSkyLocalization.English;
+
+        private static void RefreshActiveLocale(Locale overrideLocale = null)
+        {
+            try
+            {
+                Locale active = overrideLocale;
+                if (active == null)
+                    active = LocalizationSettings.SelectedLocale;
+
+                string localeKey = null;
+                if (active != null)
+                {
+                    localeKey = active.Identifier.Code;
+                    if (string.IsNullOrWhiteSpace(localeKey))
+                        localeKey = active.LocaleName;
+                    if (string.IsNullOrWhiteSpace(localeKey))
+                        localeKey = active.name;
+                }
+
+                BlueSkyStrings resolved = BlueSkyLocalization.Resolve(localeKey);
+                if (resolved != _activeStrings)
+                {
+                    _activeStrings = resolved;
+                    ApplyLocalizedTextToDefinitions();
+                }
+            }
+            catch
+            {
+                // LocalizationSettings may not be initialized yet at very early startup; English fallback stays active.
+            }
+        }
+
+        private static void ApplyLocalizedTextToDefinitions()
+        {
+            var s = _activeStrings;
+            try
+            {
+                if (PristinePseudo != null)
+                {
+                    PristinePseudo._legacyName        = s.PristinePseudoName;
+                    PristinePseudo._legacyDescription = s.PristinePseudoDescription;
+                }
+                if (LiquidBlue != null)
+                {
+                    LiquidBlue._legacyName = s.LiquidBlueName;
+                }
+                if (BlueSky != null)
+                {
+                    BlueSky._legacyName  = s.BlueSkyName;
+                    BlueSky._productName = s.BlueSkyName;
+                }
+                if (_blueSkyEffect != null)
+                {
+                    _blueSkyEffect._name       = s.BlueSkyEffectName;
+                    _blueSkyEffect.Description = s.BlueSkyEffectDescription;
+                }
+                if (_labRecipe != null)
+                {
+                    var title = _labRecipe._recipeTitle ?? new LocalizableString();
+                    title.SetNonLocalizedString(s.LabRecipeTitle);
+                    title.SetMode(LocalizableString.EMode.NonLocalized);
+                    _labRecipe._recipeTitle = title;
+                }
+            }
+            catch (Exception ex)
+            {
+                LogWarnOnce("locale-apply", $"Updating localized Blue Sky strings failed: {ex.Message}");
+            }
+        }
+
+        public static class LocalizationSettings_LocaleChanged_Patch
+        {
+            public static void Postfix(Locale __0)
+            {
+                RefreshActiveLocale(__0);
+            }
+        }
 
         // Tracks NPCs currently under Blue Sky effects so sequential consumption cleans up cleanly.
         private static readonly System.Collections.Generic.HashSet<int> _blueSkyAffectedNpcIds =
             new System.Collections.Generic.HashSet<int>();
 
         private static int _effectRegisteredProductManagerId;
+        private static int _unlockableAddedForLevelManagerId;
+        private static readonly System.Collections.Generic.List<SupplierNPCData> _modifiedSupplierDatas =
+            new System.Collections.Generic.List<SupplierNPCData>();
 
         public static class Registry_Awake_Patch
         {
@@ -148,6 +229,31 @@ namespace BlueSkyMod
             }
         }
 
+        // Ensures Blue Sky is registered before SetProductDiscovered resolves it on joining clients,
+        // and keeps Blue Sky unlisted on first discovery on both host and clients (matches vanilla meth).
+        public static class ProductManager_SetProductDiscovered_Patch
+        {
+            public static void Prefix(ProductManager __instance, string __1, ref bool __2)
+            {
+                if (_suppressInjectionThisLoad || __instance == null ||
+                    !string.Equals(__1, BlueSkyIds.BlueSky, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                try
+                {
+                    if (BlueSky == null && CoreSystemsReady())
+                        EnsureCoreDefinitionsCreated(false);
+                    if (BlueSky != null)
+                        AddToProductLists(__instance, BlueSky);
+                    __2 = false;
+                }
+                catch (Exception ex)
+                {
+                    LogWarnOnce("pm-set-discovered", $"Preparing Blue Sky for SetProductDiscovered failed: {ex.Message}");
+                }
+            }
+        }
+
         public static class ProductManager_GetEffectsFromIDs_Patch
         {
             public static void Prefix(ProductManager __instance, List<string> __0)
@@ -178,17 +284,17 @@ namespace BlueSkyMod
                 if (__instance == null) return true;
                 if (PristinePseudo != null && __instance == (BaseItemDefinition)PristinePseudo)
                 {
-                    __result = PristinePseudoDisplayName;
+                    __result = _activeStrings.PristinePseudoName;
                     return false;
                 }
                 if (LiquidBlue != null && __instance == (BaseItemDefinition)LiquidBlue)
                 {
-                    __result = LiquidBlueDisplayName;
+                    __result = _activeStrings.LiquidBlueName;
                     return false;
                 }
                 if (BlueSky != null && __instance == (BaseItemDefinition)BlueSky)
                 {
-                    __result = BlueSkyDisplayName;
+                    __result = _activeStrings.BlueSkyName;
                     return false;
                 }
                 return true;
@@ -202,7 +308,7 @@ namespace BlueSkyMod
                 if (__instance == null) return true;
                 if (PristinePseudo != null && __instance == (BaseItemDefinition)PristinePseudo)
                 {
-                    __result = PristinePseudoDescription;
+                    __result = _activeStrings.PristinePseudoDescription;
                     return false;
                 }
                 return true;
@@ -215,7 +321,7 @@ namespace BlueSkyMod
             {
                 if (_blueSkyEffect != null && __instance == _blueSkyEffect)
                 {
-                    __result = BlueSkyEffectDisplayName;
+                    __result = _activeStrings.BlueSkyEffectName;
                     return false;
                 }
                 return true;
@@ -254,6 +360,44 @@ namespace BlueSkyMod
             }
         }
 
+        public static class DeliveryShop_Initialize_Patch
+        {
+            public static void Prefix()
+            {
+                if (_suppressInjectionThisLoad) return;
+                try
+                {
+                    if (PristinePseudo == null && CoreSystemsReady())
+                        EnsureCoreDefinitionsCreated(false);
+                    if (PristinePseudo != null)
+                        TryInjectPristinePseudoIntoShops(includeDeliveryShops: false, includeSuppliers: false);
+                }
+                catch (Exception ex)
+                {
+                    LogWarnOnce("delivery-shop-init", $"Preparing Pure Ephedrine for Delivery App failed: {ex.Message}");
+                }
+            }
+        }
+
+        public static class Supplier_DeaddropRequested_Patch
+        {
+            public static void Prefix(Supplier __instance)
+            {
+                if (_suppressInjectionThisLoad || __instance == null) return;
+                try
+                {
+                    if (PristinePseudo == null && CoreSystemsReady())
+                        EnsureCoreDefinitionsCreated(false);
+                    if (PristinePseudo != null)
+                        TryInjectPristinePseudoIntoSupplierData(__instance.SupplierData);
+                }
+                catch (Exception ex)
+                {
+                    LogWarnOnce("supplier-deaddrop-init", $"Preparing Pure Ephedrine for supplier dead-drop shop failed: {ex.Message}");
+                }
+            }
+        }
+
         public static class MethDefinition_ApplyAppearanceSettings_Patch
         {
             public static void Postfix(MethDefinition __instance)
@@ -273,6 +417,7 @@ namespace BlueSkyMod
 
         private static void EnsureCoreDefinitionsCreated(bool logMissingIcons = true)
         {
+            RefreshActiveLocale();
             var pm = NetworkSingleton<ProductManager>.Instance;
             if (pm == null || pm.DefaultMeth == null || Singleton<Registry>.Instance == null) return;
 
@@ -355,9 +500,9 @@ namespace BlueSkyMod
 
             PristinePseudo = UnityEngine.Object.Instantiate<QualityItemDefinition>(basePseudo);
             UnityEngine.Object.DontDestroyOnLoad(PristinePseudo);
-            PristinePseudo.name              = PristinePseudoDisplayName;
-            PristinePseudo._legacyName       = PristinePseudoDisplayName;
-            PristinePseudo._legacyDescription = PristinePseudoDescription;
+            PristinePseudo.name              = BlueSkyLocalization.English.PristinePseudoName;
+            PristinePseudo._legacyName       = _activeStrings.PristinePseudoName;
+            PristinePseudo._legacyDescription = _activeStrings.PristinePseudoDescription;
             PristinePseudo._id               = BlueSkyIds.PristinePseudo;
             PristinePseudo.BasePurchasePrice = 150f;
             PristinePseudo.StackLimit        = 50;
@@ -421,8 +566,8 @@ namespace BlueSkyMod
             }
 
             UnityEngine.Object.DontDestroyOnLoad(LiquidBlue);
-            LiquidBlue.name            = LiquidBlueDisplayName;
-            LiquidBlue._legacyName     = LiquidBlueDisplayName;
+            LiquidBlue.name            = BlueSkyLocalization.English.LiquidBlueName;
+            LiquidBlue._legacyName     = _activeStrings.LiquidBlueName;
             LiquidBlue._id             = BlueSkyIds.LiquidBlue;
             LiquidBlue.AvailableInDemo = true;
 
@@ -467,10 +612,10 @@ namespace BlueSkyMod
         {
             BlueSky = UnityEngine.Object.Instantiate<MethDefinition>(pm.DefaultMeth);
             UnityEngine.Object.DontDestroyOnLoad(BlueSky);
-            BlueSky.name              = BlueSkyDisplayName;
-            BlueSky._legacyName       = BlueSkyDisplayName;
+            BlueSky.name              = BlueSkyLocalization.English.BlueSkyName;
+            BlueSky._legacyName       = _activeStrings.BlueSkyName;
             BlueSky._isCustomProduct  = true;
-            BlueSky._productName      = BlueSkyDisplayName;
+            BlueSky._productName      = _activeStrings.BlueSkyName;
             BlueSky._id               = BlueSkyIds.BlueSky;
             BlueSky.BasePrice         = BlueSkyBasePrice;
             BlueSky.MarketValue       = BlueSkyBasePrice;
@@ -516,9 +661,9 @@ namespace BlueSkyMod
                 UnityEngine.Object.DontDestroyOnLoad(effect);
                 effect.name                         = BlueSkyIds.BlueSkyEffect;
                 effect.ID                           = BlueSkyIds.BlueSkyEffect;
-                effect._name                        = BlueSkyEffectDisplayName;
+                effect._name                        = _activeStrings.BlueSkyEffectName;
                 effect._localizedName               = new LocalizedString();
-                effect.Description                  = "Walter's signature 99.1% chemically pure formula. Triggers an intense euphoric rush, hyper-focus, blazing speed, and glowing blue eyes.";
+                effect.Description                  = _activeStrings.BlueSkyEffectDescription;
                 effect.Tier                         = 5;
                 effect.Addictiveness                = 1.0f;
                 effect.ProductColor                 = CyanCrystalColor;
@@ -676,7 +821,12 @@ namespace BlueSkyMod
                     if (BlueSky != null)
                     {
                         pm.AllProducts?.Remove(BlueSky);
-                        pm._productNames?.Remove(BlueSky.Name);
+                        if (pm._productNames != null)
+                        {
+                            pm._productNames.Remove(BlueSky.Name);
+                            for (int i = 0; i < BlueSkyLocalization.AllLanguages.Length; i++)
+                                pm._productNames.Remove(BlueSkyLocalization.AllLanguages[i].BlueSkyName);
+                        }
                         var prices = pm._productPrices;
                         if (prices != null && prices.ContainsKey(BlueSky))
                             prices.Remove(BlueSky);
@@ -716,6 +866,124 @@ namespace BlueSkyMod
                             if (entry?.Property != null &&
                                 string.Equals(entry.Property.ID, BlueSkyIds.BlueSkyEffect, StringComparison.OrdinalIgnoreCase))
                                 mixEffects.RemoveAt(i);
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            RemovePristinePseudoFromPhoneAndShops();
+        }
+
+        private static void RemovePristinePseudoFromSupplierDatas()
+        {
+            try
+            {
+                for (int i = _modifiedSupplierDatas.Count - 1; i >= 0; i--)
+                {
+                    StripPristinePseudoFromSupplierData(_modifiedSupplierDatas[i]);
+                    _modifiedSupplierDatas.RemoveAt(i);
+                }
+
+                var suppliers = FindAllLoadedObjects<Supplier>();
+                for (int i = 0; i < suppliers.Length; i++)
+                    StripPristinePseudoFromSupplierData(suppliers[i]?.SupplierData);
+            }
+            catch { }
+        }
+
+        private static void StripPristinePseudoFromSupplierData(SupplierNPCData data)
+        {
+            var listings = data?.DeliveryShopListings;
+            if (listings == null || listings.Length == 0) return;
+
+            bool removed = false;
+            var kept = new System.Collections.Generic.List<PhoneShopInterface.Listing>(listings.Length);
+            for (int j = 0; j < listings.Length; j++)
+            {
+                var l = listings[j];
+                if (l?.Item != null && string.Equals(l.Item.ID, BlueSkyIds.PristinePseudo, StringComparison.OrdinalIgnoreCase))
+                {
+                    removed = true;
+                    continue;
+                }
+                kept.Add(l);
+            }
+            if (removed)
+            {
+                var rebuilt = new Il2CppReferenceArray<PhoneShopInterface.Listing>(kept.Count);
+                for (int j = 0; j < kept.Count; j++)
+                    rebuilt[j] = kept[j];
+                data.DeliveryShopListings = rebuilt;
+            }
+        }
+
+        private static void RemovePristinePseudoFromPhoneAndShops()
+        {
+            RemovePristinePseudoFromSupplierDatas();
+
+            try
+            {
+                var deliveryApp = PlayerSingleton<DeliveryApp>.Instance;
+                var deliveryShops = deliveryApp?.deliveryShops;
+                if (deliveryShops != null)
+                {
+                    for (int i = 0; i < deliveryShops.Count; i++)
+                    {
+                        var shop = deliveryShops[i];
+                        var entries = shop?.listingEntries;
+                        if (entries == null) continue;
+                        bool removedAny = false;
+                        for (int j = entries.Count - 1; j >= 0; j--)
+                        {
+                            var entry = entries[j];
+                            if (entry?.MatchingListing?.Item != null &&
+                                string.Equals(entry.MatchingListing.Item.ID, BlueSkyIds.PristinePseudo, StringComparison.OrdinalIgnoreCase))
+                            {
+                                entries.RemoveAt(j);
+                                UnityEngine.Object.Destroy(entry.gameObject);
+                                removedAny = true;
+                            }
+                        }
+                        if (removedAny)
+                            shop.RefreshShop();
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                var allShops = ShopInterface.AllShops;
+                if (allShops != null)
+                {
+                    for (int i = 0; i < allShops.Count; i++)
+                    {
+                        var s1Shop = allShops[i];
+                        var listings = s1Shop?.Listings;
+                        if (listings != null)
+                        {
+                            for (int j = listings.Count - 1; j >= 0; j--)
+                            {
+                                var l = listings[j];
+                                if (l?.Item != null && string.Equals(l.Item.ID, BlueSkyIds.PristinePseudo, StringComparison.OrdinalIgnoreCase))
+                                    listings.RemoveAt(j);
+                            }
+                        }
+
+                        var uiEntries = s1Shop?.listingUI;
+                        if (uiEntries != null)
+                        {
+                            for (int j = uiEntries.Count - 1; j >= 0; j--)
+                            {
+                                var ui = uiEntries[j];
+                                if (ui?.Listing?.Item != null &&
+                                    string.Equals(ui.Listing.Item.ID, BlueSkyIds.PristinePseudo, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    uiEntries.RemoveAt(j);
+                                    UnityEngine.Object.Destroy(ui.gameObject);
+                                }
+                            }
                         }
                     }
                 }
@@ -1118,7 +1386,7 @@ namespace BlueSkyMod
                 UnityEngine.Object.DontDestroyOnLoad(_labRecipe);
                 _labRecipe.name             = BlueSkyIds.LabRecipe;
                 var recipeTitle = new LocalizableString();
-                recipeTitle.SetNonLocalizedString("Blue Meth");
+                recipeTitle.SetNonLocalizedString(_activeStrings.LabRecipeTitle);
                 recipeTitle.SetMode(LocalizableString.EMode.NonLocalized);
                 _labRecipe._recipeTitle     = recipeTitle;
                 _labRecipe.CookTime_Mins    = 300;
@@ -1192,9 +1460,9 @@ namespace BlueSkyMod
             }
         }
 
-        // Shop / Supplier injection rules (which shop sells Pure Ephedrine, stock limits, delivery flag).
-        // Adds Pure Ephedrine to every ShopInterface that sells vanilla Pseudo (e.g. Shirley Watts).
-        private static bool TryInjectPristinePseudoIntoShops()
+        // Shop / Supplier injection rules (in-person shop, Delivery App, and Messages dead drops).
+        // Adds Pure Ephedrine to every ShopInterface, DeliveryShop, and Supplier selling vanilla Pseudo (e.g. Shirley Watts).
+        private static bool TryInjectPristinePseudoIntoShops(bool includeDeliveryShops = true, bool includeSuppliers = true)
         {
             if (PristinePseudo == null) return false;
 
@@ -1209,7 +1477,8 @@ namespace BlueSkyMod
                     var s1Shop = allShops[i];
                     if (s1Shop == null) continue;
 
-                    bool sellsVanillaPseudo = s1Shop.GetListing(BlueSkyIds.VanillaPseudo) != null;
+                    var vanillaPseudoListing = s1Shop.GetListing(BlueSkyIds.VanillaPseudo);
+                    bool sellsVanillaPseudo = vanillaPseudoListing != null;
                     var listing = s1Shop.GetListing(BlueSkyIds.PristinePseudo);
 
                     if (listing == null && sellsVanillaPseudo && s1Shop.Listings != null)
@@ -1220,23 +1489,31 @@ namespace BlueSkyMod
                             name           = PristinePseudo.Name,
                             LimitedStock   = false,
                             DefaultStock   = -1,
-                            CanBeDelivered = false
+                            CanBeDelivered = true
                         };
                         s1Shop.Listings.Add(listing);
                         listing.Initialize(s1Shop);
                         s1Shop.CreateListingUI(listing);
-                        if (PristinePseudo.RequiresLevelToPurchase)
-                        {
-                            var levelManager = NetworkSingleton<LevelManager>.Instance;
-                            if (levelManager != null)
-                                levelManager.AddUnlockable(new Unlockable(PristinePseudo.RequiredRank, PristinePseudo.Name, PristinePseudo.Icon));
-                        }
                         LogMsg($"Added Pure Ephedrine to shop '{s1Shop.ShopName}'.");
                     }
 
                     if (listing == null) continue;
 
-                    listing.CanBeDelivered = false;
+                    if (PristinePseudo.RequiresLevelToPurchase)
+                    {
+                        var levelManager = NetworkSingleton<LevelManager>.Instance;
+                        if (levelManager != null)
+                        {
+                            int lmId = levelManager.GetInstanceID();
+                            if (lmId != _unlockableAddedForLevelManagerId)
+                            {
+                                levelManager.AddUnlockable(new Unlockable(PristinePseudo.RequiredRank, PristinePseudo.Name, PristinePseudo.Icon));
+                                _unlockableAddedForLevelManagerId = lmId;
+                            }
+                        }
+                    }
+
+                    listing.CanBeDelivered = true;
                     s1Shop.RefreshUnlockStatus();
                     if (s1Shop.IsOpen)
                         s1Shop.RefreshShownItems();
@@ -1248,7 +1525,134 @@ namespace BlueSkyMod
                 LogWarnOnce("shop-listing-sync", $"Refreshing shop listing state failed: {ex.Message}");
             }
 
-            return injectedAny;
+            bool deliveryReady = !includeDeliveryShops || TryInjectPristinePseudoIntoDeliveryShops();
+            bool suppliersReady = !includeSuppliers || TryInjectPristinePseudoIntoSuppliers();
+
+            return injectedAny && deliveryReady && suppliersReady;
+        }
+
+        // Ensures already-initialized Delivery App shops (e.g. Shirley Watts) display Pure Ephedrine.
+        private static bool TryInjectPristinePseudoIntoDeliveryShops()
+        {
+            if (PristinePseudo == null) return false;
+            try
+            {
+                var deliveryApp = PlayerSingleton<DeliveryApp>.Instance;
+                var deliveryShops = deliveryApp?.deliveryShops;
+                if (deliveryShops == null || deliveryShops.Count == 0) return false;
+
+                bool syncedAny = false;
+                for (int i = 0; i < deliveryShops.Count; i++)
+                {
+                    var shop = deliveryShops[i];
+                    if (shop == null || shop.MatchingShop == null) continue;
+
+                    var listing = shop.MatchingShop.GetListing(BlueSkyIds.PristinePseudo);
+                    if (listing == null || !listing.CanBeDelivered) continue;
+
+                    if (EnsureDeliveryShopListingEntry(shop, listing))
+                        syncedAny = true;
+                }
+                return syncedAny;
+            }
+            catch (Exception ex)
+            {
+                LogWarnOnce("delivery-shop-sync", $"Syncing Pure Ephedrine into Delivery App failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static bool EnsureDeliveryShopListingEntry(DeliveryShop shop, ShopListing listing)
+        {
+            if (shop == null || listing == null) return false;
+            var entries = shop.listingEntries;
+            if (entries == null || shop.ListingEntryPrefab == null || shop.ListingContainer == null) return false;
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var existing = entries[i];
+                if (existing?.MatchingListing == listing ||
+                    (existing?.MatchingListing?.Item != null &&
+                     string.Equals(existing.MatchingListing.Item.ID, BlueSkyIds.PristinePseudo, StringComparison.OrdinalIgnoreCase)))
+                {
+                    shop.RefreshShop();
+                    return true;
+                }
+            }
+
+            var newEntry = UnityEngine.Object.Instantiate<ListingEntry>(shop.ListingEntryPrefab, shop.ListingContainer);
+            if (newEntry == null) return false;
+
+            newEntry.Initialize(listing);
+            var capturedShop = shop;
+            newEntry.onQuantityChanged?.AddListener((UnityAction)(() =>
+            {
+                if (capturedShop == null) return;
+                capturedShop.RefreshCart();
+                capturedShop.RefreshOrderButton();
+            }));
+            entries.Add(newEntry);
+
+            var selectable = FindComponentInChildren<UISelectable>(newEntry, true);
+            if (selectable != null && shop._entriesPanel != null)
+                shop._entriesPanel.AddSelectable(selectable);
+
+            shop.RefreshShop();
+            LogMsg($"Added Pure Ephedrine to Delivery App shop '{shop.MatchingShop?.ShopName}'.");
+            return true;
+        }
+
+        // Ensures suppliers selling vanilla Pseudo (Shirley Watts) also offer Pure Ephedrine via Messages dead drops.
+        private static bool TryInjectPristinePseudoIntoSuppliers()
+        {
+            if (PristinePseudo == null) return false;
+            try
+            {
+                bool syncedAny = false;
+                var suppliers = FindAllLoadedObjects<Supplier>();
+                for (int i = 0; i < suppliers.Length; i++)
+                {
+                    var s = suppliers[i];
+                    if (s != null && s.gameObject.scene.IsValid() && TryInjectPristinePseudoIntoSupplierData(s.SupplierData))
+                        syncedAny = true;
+                }
+                return syncedAny;
+            }
+            catch (Exception ex)
+            {
+                LogWarnOnce("supplier-sync", $"Syncing Pure Ephedrine into supplier dead-drop listings failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static bool TryInjectPristinePseudoIntoSupplierData(SupplierNPCData data)
+        {
+            if (PristinePseudo == null || data == null) return false;
+            var listings = data.DeliveryShopListings;
+            if (listings == null || listings.Length == 0) return false;
+
+            bool sellsVanillaPseudo = false;
+            for (int i = 0; i < listings.Length; i++)
+            {
+                var item = listings[i]?.Item;
+                if (item == null) continue;
+                if (string.Equals(item.ID, BlueSkyIds.PristinePseudo, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (string.Equals(item.ID, BlueSkyIds.VanillaPseudo, StringComparison.OrdinalIgnoreCase))
+                    sellsVanillaPseudo = true;
+            }
+
+            if (!sellsVanillaPseudo) return false;
+
+            var updated = new Il2CppReferenceArray<PhoneShopInterface.Listing>(listings.Length + 1);
+            for (int i = 0; i < listings.Length; i++)
+                updated[i] = listings[i];
+            updated[listings.Length] = new PhoneShopInterface.Listing(PristinePseudo);
+            data.DeliveryShopListings = updated;
+            if (!_modifiedSupplierDatas.Contains(data))
+                _modifiedSupplierDatas.Add(data);
+            LogMsg("Added Pure Ephedrine to supplier dead-drop phone listings.");
+            return true;
         }
     }
 }
