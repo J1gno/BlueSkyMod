@@ -158,7 +158,7 @@ namespace BlueSkyMod
         private static int InjectPackagedIcons(ProductIconManager iconManager)
         {
             var pm = NetworkSingleton<ProductManager>.Instance;
-            if (iconManager == null || pm?.DefaultMeth == null) return 0;
+            if (iconManager == null || pm?.DefaultMeth == null || BlueSky == null) return 0;
 
             int managerId = iconManager.GetInstanceID();
             if (managerId == _iconsInjectedForManagerId) return 0;
@@ -168,6 +168,86 @@ namespace BlueSkyMod
             {
                 LogWarnOnce("icons-list", "ProductIconManager icon list not found — packaged Blue Sky icons were not injected (game update changed it?).");
                 return 0;
+            }
+
+            // Use Schedule I's native 3D IconGenerator so baggies, jars, and lids stay untinted
+            // while only the Blue Sky crystals inside use BlueSky.CrystalMaterial.
+            if (iconManager.IconGenerator == null ||
+                Singleton<IconGenerator>.Instance == null ||
+                Registry.GetItem(BlueSkyIds.BlueSky) == null)
+                return 0;
+
+            try
+            {
+                int beforeCount = iconsList.Count;
+                if (iconManager.GetIcon(BlueSkyIds.BlueSky, "baggie", true) == null)
+                {
+                    iconManager.GenerateRuntimeIcons(BlueSkyIds.BlueSky);
+
+                    // Keep the exact original TintIcon color on Blue Sky crystals:
+                    // - "none" (unpackaged) uses BlueSky.Icon directly
+                    // - packaged items ("baggie", "jar", "brick", ...) diff the native Blue Sky 3D render
+                    //   against the matching vanilla meth 3D render so ONLY crystal pixels receive CyanCrystalColor
+                    //   while baggies, zippers, jars, and lids stay completely untinted.
+                    // Destroy replaced runtime sprites immediately (avoids GPU texture leaks) and untrack
+                    // cached Blue Sky icons from _runtimeIcons so DestroyRuntimeIcons() on exit-to-menu
+                    // does not destroy BlueSky.Icon or _tintCache sprites.
+                    var runtimeIcons = iconManager._runtimeIcons;
+                    for (int i = 0; i < iconsList.Count; i++)
+                    {
+                        var pIcon = iconsList[i];
+                        if (pIcon == null || pIcon.ProductID != BlueSkyIds.BlueSky) continue;
+
+                        if (string.Equals(pIcon.PackagingID, "none", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (BlueSky.Icon != null)
+                            {
+                                ReplaceRuntimeProductIcon(pIcon, BlueSky.Icon, runtimeIcons);
+                            }
+                            continue;
+                        }
+
+                        string cacheKey = $"bluesky_pkg_mask|{pIcon.PackagingID}|{CyanCrystalColor.r},{CyanCrystalColor.g},{CyanCrystalColor.b}";
+                        if (_tintCache.TryGetValue(cacheKey, out Sprite cachedPkg) && cachedPkg != null)
+                        {
+                            ReplaceRuntimeProductIcon(pIcon, cachedPkg, runtimeIcons);
+                            continue;
+                        }
+
+                        Texture2D vanillaTex = null;
+                        try
+                        {
+                            vanillaTex = iconManager.GenerateRuntimeProductTexture(pm.DefaultMeth.ID, pIcon.PackagingID);
+                            if (vanillaTex != null && pIcon.Icon != null)
+                            {
+                                Sprite masked = TintPackagedCrystalOnly(vanillaTex, pIcon.Icon, CyanCrystalColor, cacheKey);
+                                ReplaceRuntimeProductIcon(pIcon, masked, runtimeIcons);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            LogWarnOnce("pkg-mask-" + pIcon.PackagingID, $"Matching crystal tint for '{pIcon.PackagingID}' failed: {ex.Message}");
+                        }
+                        finally
+                        {
+                            if (vanillaTex != null)
+                                UnityEngine.Object.Destroy(vanillaTex);
+                        }
+                    }
+                }
+
+                int addedNative = iconsList.Count - beforeCount;
+                if (addedNative > 0 || iconManager.GetIcon(BlueSkyIds.BlueSky, "baggie", true) != null)
+                {
+                    _iconsInjectedForManagerId = managerId;
+                    if (addedNative > 0)
+                        LogMsg($"Generated {addedNative} native packaged Blue Sky icon(s).");
+                    return addedNative;
+                }
+            }
+            catch (Exception ex)
+            {
+                LogWarnOnce("native-icons", $"Native packaged Blue Sky icon generation failed, falling back to sprite tinting: {ex.Message}");
             }
 
             string sourceID   = pm.DefaultMeth.ID;
@@ -210,6 +290,115 @@ namespace BlueSkyMod
             return added;
         }
 
+        private static void ReplaceRuntimeProductIcon(ProductIconManager.ProductIcon pIcon, Sprite replacement, List<ProductIconManager.ProductIcon> runtimeIcons)
+        {
+            if (pIcon == null || replacement == null) return;
+            Sprite oldSprite = pIcon.Icon;
+            if (oldSprite == replacement) return;
+
+            pIcon.Icon = replacement;
+            runtimeIcons?.Remove(pIcon);
+
+            if (oldSprite != null && oldSprite != BlueSky?.Icon)
+            {
+                Texture2D oldTex = oldSprite.texture;
+                if (oldTex != null && oldTex != replacement.texture)
+                    UnityEngine.Object.Destroy(oldTex);
+                UnityEngine.Object.Destroy(oldSprite);
+            }
+        }
+
+        private static Color32[] ReadTexturePixels(Texture2D srcTex)
+        {
+            if (srcTex == null) return null;
+            if (srcTex.isReadable)
+                return srcTex.GetPixels32();
+
+            Texture2D tempTex = new Texture2D(srcTex.width, srcTex.height, TextureFormat.RGBA32, false);
+            RenderTexture rt = RenderTexture.GetTemporary(srcTex.width, srcTex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            RenderTexture prev = RenderTexture.active;
+            try
+            {
+                Graphics.Blit(srcTex, rt);
+                RenderTexture.active = rt;
+                tempTex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+                return tempTex.GetPixels32();
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+                UnityEngine.Object.Destroy(tempTex);
+            }
+        }
+
+        private static Sprite TintPackagedCrystalOnly(Texture2D vanillaTex, Sprite blueSprite, Color32 tint, string cacheKey)
+        {
+            if (vanillaTex == null || blueSprite == null || blueSprite.texture == null)
+                return blueSprite;
+
+            if (_tintCache.TryGetValue(cacheKey, out Sprite cached) && cached != null)
+                return cached;
+
+            Texture2D blueTex = blueSprite.texture;
+            if (vanillaTex.width != blueTex.width || vanillaTex.height != blueTex.height)
+                return blueSprite;
+
+            Color32[] vPixels = ReadTexturePixels(vanillaTex);
+            Color32[] bPixels = ReadTexturePixels(blueTex);
+            if (vPixels == null || bPixels == null || vPixels.Length != bPixels.Length)
+                return blueSprite;
+
+            for (int i = 0; i < vPixels.Length; i++)
+            {
+                Color32 v = vPixels[i];
+                if (v.a <= 20) continue;
+
+                Color32 b = bPixels[i];
+                int dr = b.r > v.r ? b.r - v.r : v.r - b.r;
+                int dg = b.g > v.g ? b.g - v.g : v.g - b.g;
+                int db = b.b > v.b ? b.b - v.b : v.b - b.b;
+                int diff = dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db);
+                if (diff <= 3) continue;
+
+                float t = diff >= 21 ? 1f : (diff - 3) / 18f;
+                int tr = (v.r * tint.r) / 255;
+                int tg = (v.g * tint.g) / 255;
+                int tb = (v.b * tint.b) / 255;
+
+                vPixels[i] = new Color32(
+                    (byte)Mathf.Clamp((int)(v.r + (tr - v.r) * t + 0.5f), 0, 255),
+                    (byte)Mathf.Clamp((int)(v.g + (tg - v.g) * t + 0.5f), 0, 255),
+                    (byte)Mathf.Clamp((int)(v.b + (tb - v.b) * t + 0.5f), 0, 255),
+                    v.a);
+            }
+
+            Texture2D newTex = new Texture2D(vanillaTex.width, vanillaTex.height, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.DontUnloadUnusedAsset
+            };
+            try
+            {
+                newTex.SetPixels32(vPixels);
+                newTex.Apply(false, true);
+
+                Rect rect = blueSprite.rect;
+                Vector2 normalizedPivot = new Vector2(
+                    rect.width  > 0f ? blueSprite.pivot.x / rect.width  : 0.5f,
+                    rect.height > 0f ? blueSprite.pivot.y / rect.height : 0.5f);
+
+                Sprite sprite = Sprite.Create(newTex, rect, normalizedPivot, blueSprite.pixelsPerUnit);
+                sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
+                _tintCache[cacheKey] = sprite;
+                return sprite;
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(newTex);
+                throw;
+            }
+        }
+
         private static Sprite TintIcon(Sprite source, Color32 tint, bool redOnly = false)
         {
             if (source == null || source.texture == null) return null;
@@ -224,6 +413,9 @@ namespace BlueSkyMod
                 return cached;
 
             Texture2D srcTex = source.texture;
+            Color32[] pixels = ReadTexturePixels(srcTex);
+            if (pixels == null) return null;
+
             Texture2D newTex = new Texture2D(srcTex.width, srcTex.height, TextureFormat.RGBA32, false)
             {
                 hideFlags = HideFlags.DontUnloadUnusedAsset
@@ -231,30 +423,6 @@ namespace BlueSkyMod
 
             try
             {
-                Color32[] pixels;
-                if (srcTex.isReadable)
-                {
-                    pixels = srcTex.GetPixels32();
-                }
-                else
-                {
-                    RenderTexture rt   = RenderTexture.GetTemporary(srcTex.width, srcTex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-                    RenderTexture prev = RenderTexture.active;
-                    try
-                    {
-                        Graphics.Blit(srcTex, rt);
-                        RenderTexture.active = rt;
-                        newTex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
-                    }
-                    finally
-                    {
-                        RenderTexture.active = prev;
-                        RenderTexture.ReleaseTemporary(rt);
-                    }
-
-                    pixels = newTex.GetPixels32();
-                }
-
                 if (redOnly)
                 {
                     for (int i = 0; i < pixels.Length; i++)
