@@ -359,11 +359,9 @@ namespace BlueSkyMod
 
             try
             {
-                _pendingMenuPopupTitle = "Blue Sky Mod Cleaned";
-                _pendingMenuPopupBody =
-                    "Save cleaned & backed up!\n" +
-                    $"Close game & remove {ModFileName}.\n" +
-                    "Backup: UserData\\BlueSkyMod_Backups";
+                RefreshActiveLocale();
+                _pendingMenuPopupTitle = _activeStrings.UninstallPopupTitle;
+                _pendingMenuPopupBody  = string.Format(_activeStrings.UninstallPopupBodyTemplate, ModFileName);
                 lm.ExitToMenu(false);
             }
             catch (Exception ex)
