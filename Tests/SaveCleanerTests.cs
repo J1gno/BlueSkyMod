@@ -27,6 +27,8 @@ internal static class SaveCleanerTests
         Run("StationsInventoriesCartelDeliveriesAndBackup", TestStationsInventoriesCartelDeliveriesAndBackup);
         Run("PreservesOtherModsVanillaCyclesAndUnrelatedChats", TestPreservesOtherModsVanillaCyclesAndUnrelatedChats);
         Run("SlotFiltersLegacyContractsAndSpecialCustomers", TestSlotFiltersLegacyContractsAndSpecialCustomers);
+        Run("DeliveriesDeadDropsAndShopStockCleanup", TestDeliveriesDeadDropsAndShopStockCleanup);
+        Run("LocalizationResolutionAndFallbacks", TestLocalizationResolutionAndFallbacks);
 
         Console.WriteLine($"SaveCleanerTests: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
@@ -599,6 +601,218 @@ internal static class SaveCleanerTests
         {
             if (Directory.Exists(saveDir)) Directory.Delete(saveDir, true);
         }
+    }
+
+    private static void TestDeliveriesDeadDropsAndShopStockCleanup()
+    {
+        string saveDir = CreateTempDir();
+        try
+        {
+            WriteJson(Path.Combine(saveDir, "Deliveries.json"), new JObject
+            {
+                ["DataType"] = "DeliveriesData",
+                ["ActiveDeliveries"] = new JArray
+                {
+                    new JObject
+                    {
+                        ["DeliveryID"] = "del-pure",
+                        ["StoreName"] = "Shirley Watts",
+                        ["Items"] = new JArray
+                        {
+                            new JObject { ["String"] = "pseudo_pristine", ["Int"] = 5 }
+                        }
+                    },
+                    new JObject
+                    {
+                        ["DeliveryID"] = "del-mixed",
+                        ["StoreName"] = "Shirley Watts",
+                        ["Items"] = new JArray
+                        {
+                            new JObject { ["String"] = "pseudo_pristine", ["Int"] = 2 },
+                            new JObject { ["String"] = "pseudo", ["Int"] = 4 }
+                        }
+                    },
+                    new JObject
+                    {
+                        ["DeliveryID"] = "del-other-mod",
+                        ["StoreName"] = "OtherShop",
+                        ["Items"] = new JArray
+                        {
+                            new JObject { ["String"] = "other_mod_precursor", ["Int"] = 3 }
+                        }
+                    }
+                },
+                ["DeliveryHistory"] = new JArray
+                {
+                    new JObject
+                    {
+                        ["DeliveryID"] = "hist-pure",
+                        ["Items"] = new JArray
+                        {
+                            new JObject { ["String"] = "pseudo_pristine", ["Int"] = 10 }
+                        }
+                    },
+                    new JObject
+                    {
+                        ["DeliveryID"] = "hist-mixed",
+                        ["Items"] = new JArray
+                        {
+                            new JObject { ["String"] = "pseudo_pristine", ["Int"] = 3 },
+                            new JObject { ["String"] = "acid", ["Int"] = 5 }
+                        }
+                    }
+                },
+                ["DisplayedDeliveryHistory"] = new JArray
+                {
+                    new JObject
+                    {
+                        ["DeliveryID"] = "hist-pure",
+                        ["Items"] = new JArray
+                        {
+                            new JObject { ["String"] = "pseudo_pristine", ["Int"] = 10 }
+                        }
+                    }
+                }
+            });
+
+            var pureSupplier = new JObject
+            {
+                ["DataType"] = "SupplierData",
+                ["ID"] = "shirley_watts",
+                ["minsUntilDeadDropReady"] = 180,
+                ["deaddropItems"] = new JArray
+                {
+                    new JObject { ["String"] = "pseudo_pristine", ["Int"] = 8 }
+                }
+            };
+            var mixedSupplier = new JObject
+            {
+                ["DataType"] = "SupplierData",
+                ["ID"] = "other_supplier",
+                ["minsUntilDeadDropReady"] = 90,
+                ["deaddropItems"] = new JArray
+                {
+                    new JObject { ["String"] = "pseudo_pristine", ["Int"] = 4 },
+                    new JObject { ["String"] = "pseudo", ["Int"] = 6 }
+                }
+            };
+            WriteJson(Path.Combine(saveDir, "NPCs.json"), new JObject
+            {
+                ["DataType"] = "NPCCollectionData",
+                ["NPCs"] = new JArray
+                {
+                    new JObject { ["BaseData"] = pureSupplier.ToString(Formatting.None), ["AdditionalDatas"] = new JArray() },
+                    new JObject { ["BaseData"] = mixedSupplier.ToString(Formatting.None), ["AdditionalDatas"] = new JArray() }
+                }
+            });
+
+            WriteJson(Path.Combine(saveDir, "Shop.json"), new JObject
+            {
+                ["DataType"] = "ShopData",
+                ["ShopCode"] = "shirley_watts",
+                ["ItemStockQuantities"] = new JArray
+                {
+                    new JObject { ["String"] = "pseudo_pristine", ["Int"] = 10 },
+                    new JObject { ["String"] = "pseudo", ["Int"] = 10 },
+                    new JObject { ["String"] = "other_mod_item", ["Int"] = 5 }
+                }
+            });
+
+            BlueSkySaveCleaner.ScrubSaveFolder(saveDir);
+
+            var deliveries = ReadJson(Path.Combine(saveDir, "Deliveries.json"));
+            var active = (JArray)deliveries["ActiveDeliveries"];
+            Assert(active.Count == 2, "Pure BlueSky active delivery should be removed while mixed and other-mod deliveries remain.");
+            Assert(active[0]["DeliveryID"].Value<string>() == "del-mixed" &&
+                   ((JArray)active[0]["Items"]).Count == 1 &&
+                   active[0]["Items"][0]["String"].Value<string>() == "pseudo",
+                "Mixed active delivery should keep vanilla pseudo only.");
+            Assert(active[1]["DeliveryID"].Value<string>() == "del-other-mod" &&
+                   active[1]["Items"][0]["String"].Value<string>() == "other_mod_precursor",
+                "Other-mod active delivery was modified.");
+
+            var history = (JArray)deliveries["DeliveryHistory"];
+            Assert(history.Count == 1 &&
+                   history[0]["DeliveryID"].Value<string>() == "hist-mixed" &&
+                   ((JArray)history[0]["Items"]).Count == 1 &&
+                   history[0]["Items"][0]["String"].Value<string>() == "acid",
+                "DeliveryHistory should drop pure BlueSky receipt and keep vanilla items in mixed receipt.");
+            Assert(((JArray)deliveries["DisplayedDeliveryHistory"]).Count == 0,
+                "DisplayedDeliveryHistory pure BlueSky receipt should be removed.");
+
+            var npcs = ReadJson(Path.Combine(saveDir, "NPCs.json"));
+            var pureSupAfter = JObject.Parse(npcs["NPCs"][0]["BaseData"].Value<string>());
+            Assert(((JArray)pureSupAfter["deaddropItems"]).Count == 0 &&
+                   pureSupAfter["minsUntilDeadDropReady"].Value<int>() == -1,
+                "Emptied supplier dead drop should clear deaddropItems and reset minsUntilDeadDropReady to -1.");
+            var mixedSupAfter = JObject.Parse(npcs["NPCs"][1]["BaseData"].Value<string>());
+            Assert(((JArray)mixedSupAfter["deaddropItems"]).Count == 1 &&
+                   mixedSupAfter["deaddropItems"][0]["String"].Value<string>() == "pseudo" &&
+                   mixedSupAfter["minsUntilDeadDropReady"].Value<int>() == 90,
+                "Mixed supplier dead drop should preserve vanilla pseudo and timer.");
+
+            var shop = ReadJson(Path.Combine(saveDir, "Shop.json"));
+            var stockIds = ((JArray)shop["ItemStockQuantities"]).Select(x => x["String"].Value<string>()).ToList();
+            Assert(stockIds.SequenceEqual(new[] { "pseudo", "other_mod_item" }),
+                "ShopData should remove only pseudo_pristine and preserve vanilla + other-mod stock entries.");
+        }
+        finally
+        {
+            if (Directory.Exists(saveDir)) Directory.Delete(saveDir, true);
+        }
+    }
+
+    private static void TestLocalizationResolutionAndFallbacks()
+    {
+        Assert(BlueSkyLocalization.AllLanguages.Length == 8, "Expected all 8 Schedule I 0.4.8 languages.");
+
+        foreach (var lang in BlueSkyLocalization.AllLanguages)
+        {
+            Assert(!string.IsNullOrWhiteSpace(lang.Code), "Missing locale code.");
+            Assert(!string.IsNullOrWhiteSpace(lang.PristinePseudoName), $"Missing PristinePseudoName for {lang.Code}");
+            Assert(!string.IsNullOrWhiteSpace(lang.PristinePseudoDescription), $"Missing PristinePseudoDescription for {lang.Code}");
+            Assert(!string.IsNullOrWhiteSpace(lang.LiquidBlueName), $"Missing LiquidBlueName for {lang.Code}");
+            Assert(!string.IsNullOrWhiteSpace(lang.BlueSkyName), $"Missing BlueSkyName for {lang.Code}");
+            Assert(!string.IsNullOrWhiteSpace(lang.BlueSkyEffectName), $"Missing BlueSkyEffectName for {lang.Code}");
+            Assert(!string.IsNullOrWhiteSpace(lang.BlueSkyEffectDescription), $"Missing BlueSkyEffectDescription for {lang.Code}");
+            Assert(!string.IsNullOrWhiteSpace(lang.LabRecipeTitle), $"Missing LabRecipeTitle for {lang.Code}");
+            Assert(!string.IsNullOrWhiteSpace(lang.UninstallPopupTitle), $"Missing UninstallPopupTitle for {lang.Code}");
+            Assert(lang.UninstallPopupBodyTemplate.Contains("{0}"), $"UninstallPopupBodyTemplate missing {{0}} placeholder for {lang.Code}");
+            string formatted = string.Format(lang.UninstallPopupBodyTemplate, "BlueSkyMod.dll");
+            Assert(formatted.Contains("BlueSkyMod.dll"), $"Formatted uninstall popup missing DLL name for {lang.Code}");
+        }
+
+        // Direct Schedule I 0.4.8 locale codes
+        Assert(BlueSkyLocalization.Resolve("en") == BlueSkyLocalization.English, "en failed");
+        Assert(BlueSkyLocalization.Resolve("es") == BlueSkyLocalization.Spanish, "es failed");
+        Assert(BlueSkyLocalization.Resolve("fr") == BlueSkyLocalization.French, "fr failed");
+        Assert(BlueSkyLocalization.Resolve("de") == BlueSkyLocalization.German, "de failed");
+        Assert(BlueSkyLocalization.Resolve("it") == BlueSkyLocalization.Italian, "it failed");
+        Assert(BlueSkyLocalization.Resolve("pt-BR") == BlueSkyLocalization.PortugueseBrazil, "pt-BR failed");
+        Assert(BlueSkyLocalization.Resolve("ja") == BlueSkyLocalization.Japanese, "ja failed");
+        Assert(BlueSkyLocalization.Resolve("zh-Hans") == BlueSkyLocalization.ChineseSimplified, "zh-Hans failed");
+
+        // Regional, casing, underscore, and display-name variants
+        Assert(BlueSkyLocalization.Resolve("EN_us") == BlueSkyLocalization.English, "EN_us failed");
+        Assert(BlueSkyLocalization.Resolve("es-419") == BlueSkyLocalization.Spanish, "es-419 failed");
+        Assert(BlueSkyLocalization.Resolve("Español") == BlueSkyLocalization.Spanish, "Español failed");
+        Assert(BlueSkyLocalization.Resolve("fr-CA") == BlueSkyLocalization.French, "fr-CA failed");
+        Assert(BlueSkyLocalization.Resolve("Français") == BlueSkyLocalization.French, "Français failed");
+        Assert(BlueSkyLocalization.Resolve("Deutsch") == BlueSkyLocalization.German, "Deutsch failed");
+        Assert(BlueSkyLocalization.Resolve("Italiano") == BlueSkyLocalization.Italian, "Italiano failed");
+        Assert(BlueSkyLocalization.Resolve("pt_PT") == BlueSkyLocalization.PortugueseBrazil, "pt_PT failed");
+        Assert(BlueSkyLocalization.Resolve("Português (Brasil)") == BlueSkyLocalization.PortugueseBrazil, "Português failed");
+        Assert(BlueSkyLocalization.Resolve("ja-JP") == BlueSkyLocalization.Japanese, "ja-JP failed");
+        Assert(BlueSkyLocalization.Resolve("日本語") == BlueSkyLocalization.Japanese, "日本語 failed");
+        Assert(BlueSkyLocalization.Resolve("zh-CN") == BlueSkyLocalization.ChineseSimplified, "zh-CN failed");
+        Assert(BlueSkyLocalization.Resolve("简体中文") == BlueSkyLocalization.ChineseSimplified, "简体中文 failed");
+
+        // Safe English fallbacks for unsupported/empty inputs
+        Assert(BlueSkyLocalization.Resolve(null) == BlueSkyLocalization.English, "null fallback failed");
+        Assert(BlueSkyLocalization.Resolve("") == BlueSkyLocalization.English, "empty fallback failed");
+        Assert(BlueSkyLocalization.Resolve("   ") == BlueSkyLocalization.English, "whitespace fallback failed");
+        Assert(BlueSkyLocalization.Resolve("ko-KR") == BlueSkyLocalization.English, "unknown locale fallback failed");
+        Assert(BlueSkyLocalization.Resolve("espresso") == BlueSkyLocalization.English, "prefix collision ('es' vs 'espresso') failed");
     }
 }
 
