@@ -18,6 +18,7 @@
     <Compile Include="VisualsAndAvatars.cs" />
     <Compile Include="UninstallWorkflow.cs" />
     <Compile Include="BlueSkySaveCleaner.cs" />
+    <Compile Include="BlueSkyLocalization.cs" />
   </ItemGroup>
 
   <ItemGroup>
