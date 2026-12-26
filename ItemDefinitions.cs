@@ -50,12 +50,8 @@ namespace BlueSkyMod
 {
     public partial class Main
     {
-        // Gameplay balance constants for Blue Sky Meth & derived mixes.
-        private const float BlueSkyBasePrice          = 450f;
-        private const float BlueSkyMixBasePrice       = 340f;
-        private const float BlueSkyBaseAddictiveness  = 1.0f;
-        private const float BlueSkyNpcSpeedMultiplier = 1.85f;
-        private const float BlueSkyNpcMaxSpeedMult    = 2.5f;
+        // Active gameplay balance values come from `ActiveConfig` in BlueSkyConfig.cs
+        // (editable live via MelonPreferences / ModManagerPlus / Phone App & synced from Host in co-op).
 
         // Active localized display strings (updated automatically when Schedule I changes locale).
         private static BlueSkyStrings _activeStrings = BlueSkyLocalization.English;
@@ -172,9 +168,9 @@ namespace BlueSkyMod
 
         public static class Registry_Awake_Patch
         {
-            public static void Postfix()
+            public static void Postfix(Registry __instance)
             {
-                if (_suppressInjectionThisLoad || _definitionsReady) return;
+                if (_suppressInjectionThisLoad || _definitionsReady || __instance == null) return;
                 try
                 {
                     if (!CoreSystemsReady()) return;
@@ -431,8 +427,9 @@ namespace BlueSkyMod
                         var e = __2[i];
                         if (e != null && string.Equals(e.ID, BlueSkyIds.BlueSkyEffect, StringComparison.OrdinalIgnoreCase))
                         {
-                            __instance.BasePrice         = BlueSkyMixBasePrice;
-                            __instance.BaseAddictiveness = BlueSky != null ? BlueSky.BaseAddictiveness : BlueSkyBaseAddictiveness;
+                            var cfg = ActiveConfig;
+                            __instance.BasePrice         = cfg.EffectiveMixBasePrice;
+                            __instance.BaseAddictiveness = BlueSky != null ? BlueSky.BaseAddictiveness : cfg.BlueSkyAddictiveness;
                             return;
                         }
                     }
@@ -446,9 +443,9 @@ namespace BlueSkyMod
 
         public static class DeliveryShop_Initialize_Patch
         {
-            public static void Prefix()
+            public static void Prefix(DeliveryShop __instance)
             {
-                if (_suppressInjectionThisLoad) return;
+                if (_suppressInjectionThisLoad || __instance == null) return;
                 try
                 {
                     if (PristinePseudo == null && CoreSystemsReady())
@@ -589,8 +586,9 @@ namespace BlueSkyMod
             PristinePseudo._legacyName       = _activeStrings.PristinePseudoName;
             PristinePseudo._legacyDescription = _activeStrings.PristinePseudoDescription;
             PristinePseudo._id               = BlueSkyIds.PristinePseudo;
-            PristinePseudo.BasePurchasePrice = 150f;
-            PristinePseudo.StackLimit        = 50;
+            var cfg = ActiveConfig;
+            PristinePseudo.BasePurchasePrice = cfg.PureEphedrinePrice;
+            PristinePseudo.StackLimit        = cfg.PureEphedrineStackLimit;
             PristinePseudo.DefaultQuality    = EQuality.Heavenly;
             PristinePseudo._icon             = TintIcon(basePseudo.Icon, PureEphedrinePillColor, true);
             PristinePseudo.AvailableInDemo   = true;
@@ -674,7 +672,7 @@ namespace BlueSkyMod
                 if (cookable != null)
                 {
                     cookable.Product         = BlueSky;
-                    cookable.ProductQuantity = 10;
+                    cookable.ProductQuantity = ActiveConfig.LabOvenYield;
                     cookable.LiquidColor     = BlueLiquidColor;
                     cookable.SolidColor      = CyanCrystalColor;
                 }
@@ -704,9 +702,12 @@ namespace BlueSkyMod
             BlueSky._isCustomProduct  = true;
             BlueSky._productName      = _activeStrings.BlueSkyName;
             BlueSky._id               = BlueSkyIds.BlueSky;
-            BlueSky.BasePrice         = BlueSkyBasePrice;
-            BlueSky.MarketValue       = BlueSkyBasePrice;
-            BlueSky.BaseAddictiveness = BlueSkyBaseAddictiveness;
+            var cfg = ActiveConfig;
+            float effectivePrice      = cfg.EffectiveBlueSkyPrice;
+            BlueSky.BasePrice         = effectivePrice;
+            BlueSky.MarketValue       = effectivePrice;
+            BlueSky.BaseAddictiveness = cfg.BlueSkyAddictiveness;
+            _lastAppliedBlueSkyMarketValue = effectivePrice;
             BlueSky._icon             = TintIcon(pm.DefaultMeth.Icon, CyanCrystalColor);
             BlueSky.AvailableInDemo   = true;
 
@@ -751,13 +752,14 @@ namespace BlueSkyMod
                 effect._name                        = _activeStrings.BlueSkyEffectName;
                 effect._localizedName               = new LocalizedString();
                 effect.Description                  = _activeStrings.BlueSkyEffectDescription;
+                var cfg = ActiveConfig;
                 effect.Tier                         = 5;
-                effect.Addictiveness                = 1.0f;
+                effect.Addictiveness                = cfg.BlueSkyAddictiveness;
                 effect.ProductColor                 = CyanCrystalColor;
                 effect.LabelColor                   = CyanCrystalColor;
                 effect.ValueChange                  = 0;
                 effect.ValueMultiplier              = 1.0f;
-                effect.AddBaseValueMultiple         = 0.35f;
+                effect.AddBaseValueMultiple         = cfg.PurityValueBonus;
                 effect.MixDirection                 = Vector2.zero;
                 effect.MixMagnitude                 = 0f;
                 effect.ImplementedPriorMixingRework = true;
@@ -1334,27 +1336,51 @@ namespace BlueSkyMod
 
             if (target != Player.Local) return;
 
+            _localPlayerHighOnBlueSky = true;
+
+            var movement = PlayerSingleton<PlayerMovement>.Instance;
+            if (movement != null)
+                movement.SetStamina(PlayerMovement.StaminaReserveMax, true);
+
+            ApplyLocalPlayerBlueSkyOverrides(triggerShake: true);
+        }
+
+        private static void ApplyLocalPlayerBlueSkyOverrides(bool triggerShake)
+        {
+            var cfg = ActiveConfig;
+
             var movement = PlayerSingleton<PlayerMovement>.Instance;
             if (movement != null)
             {
                 movement.MoveSpeedMultiplierStack?.Remove(BlueSkyIds.BlueSkyEffect);
-                movement.MoveSpeedMultiplierStack?.Add(new FloatStack.StackEntry(BlueSkyIds.BlueSkyEffect, 1.35f, FloatStack.EStackMode.Multiplicative, 0));
-                movement.SetStamina(PlayerMovement.StaminaReserveMax, true);
+                if (cfg.PlayerSpeedMultiplier > 1.001f)
+                    movement.MoveSpeedMultiplierStack?.Add(new FloatStack.StackEntry(BlueSkyIds.BlueSkyEffect, cfg.PlayerSpeedMultiplier, FloatStack.EStackMode.Multiplicative, 0));
             }
 
             var cam = PlayerSingleton<PlayerCamera>.Instance;
             if (cam != null)
             {
-                cam.FoVChangeSmoother?.AddOverride(10f, 1, BlueSkyIds.BlueSkyEffect);
-                cam.StartCameraShake(0.28f, 0.75f, true);
+                cam.FoVChangeSmoother?.RemoveOverride(BlueSkyIds.BlueSkyEffect);
+                if (cfg.PlayerFovBoost > 0.01f)
+                    cam.FoVChangeSmoother?.AddOverride(cfg.PlayerFovBoost, 1, BlueSkyIds.BlueSkyEffect);
+                if (triggerShake && cfg.PlayerCameraShake > 0.001f)
+                    cam.StartCameraShake(cfg.PlayerCameraShake, 0.75f, true);
             }
 
             var pp = Singleton<PostProcessingManager>.Instance;
             if (pp != null)
             {
-                pp.SaturationController?.AddOverride(30f, 1, BlueSkyIds.BlueSkyEffect);
-                pp.ChromaticAberrationController?.AddOverride(0.22f, 1, BlueSkyIds.BlueSkyEffect);
-                pp.BloomController?.AddOverride(1.35f, 1, BlueSkyIds.BlueSkyEffect);
+                float vis = cfg.PlayerVisualIntensity;
+                pp.SaturationController?.RemoveOverride(BlueSkyIds.BlueSkyEffect);
+                pp.ChromaticAberrationController?.RemoveOverride(BlueSkyIds.BlueSkyEffect);
+                pp.BloomController?.RemoveOverride(BlueSkyIds.BlueSkyEffect);
+
+                if (vis > 0.001f)
+                {
+                    pp.SaturationController?.AddOverride(30f * vis, 1, BlueSkyIds.BlueSkyEffect);
+                    pp.ChromaticAberrationController?.AddOverride(0.22f * vis, 1, BlueSkyIds.BlueSkyEffect);
+                    pp.BloomController?.AddOverride(1f + 0.35f * vis, 1, BlueSkyIds.BlueSkyEffect);
+                }
             }
         }
 
@@ -1370,6 +1396,7 @@ namespace BlueSkyMod
 
         private static void ClearLocalPlayerBlueSkyEffects()
         {
+            _localPlayerHighOnBlueSky = false;
             try
             {
                 var movement = PlayerSingleton<PlayerMovement>.Instance;
@@ -1405,7 +1432,7 @@ namespace BlueSkyMod
                 if (sc != null)
                 {
                     float baseMult = Mathf.Max(0.1f, sc._speedMultiplier);
-                    float applied = Mathf.Min(baseMult * BlueSkyNpcSpeedMultiplier, BlueSkyNpcMaxSpeedMult);
+                    float applied = Mathf.Min(baseMult * ActiveConfig.NpcSpeedMultiplier, BlueSkyConfigValues.NpcMaxSpeedCap);
                     sc.SetSpeedMultiplier(applied);
                 }
             }
@@ -1482,7 +1509,7 @@ namespace BlueSkyMod
                 recipeTitle.SetNonLocalizedString(_activeStrings.LabRecipeTitle);
                 recipeTitle.SetMode(LocalizableString.EMode.NonLocalized);
                 _labRecipe._recipeTitle     = recipeTitle;
-                _labRecipe.CookTime_Mins    = 300;
+                _labRecipe.CookTime_Mins    = ActiveConfig.CookTimeMinutes;
                 _labRecipe.Unlocked         = true;
                 _labRecipe.FinalLiquidColor = BlueLiquidColor;
 
