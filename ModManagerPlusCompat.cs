@@ -134,7 +134,16 @@ namespace BlueSkyMod
                     SetProp(_mmpShopFeature, "Repair", (Func<bool>)RepairShopsFromMmp);
                 }
 
-                // Register quick action rendered below the Features block.
+                // Register quick actions rendered below the Features block.
+                object resetAction = Invoke(mod, "AddAction", "reset_defaults", "Reset Balance Defaults", "Standardwerte zurücksetzen", (Action)ResetBalanceConfigToDefaults);
+                if (resetAction != null)
+                {
+                    Invoke(resetAction, "EnabledIf", (Func<bool>)CanEditGameplayConfigFromMmp);
+                    Invoke(resetAction, "Confirm",
+                        "Reset all Blue Sky Mod pricing, production, and effect settings back to defaults?",
+                        "Alle Preis-, Produktions- und Effekt-Einstellungen von Blue Sky Mod auf Standardwerte zurücksetzen?");
+                }
+
                 _mmpUninstallAction = Invoke(mod, "AddAction", "uninstall_save", "Uninstall From Current Save", "Aus aktuellem Save entfernen", (Action)RequestActiveSaveUninstall);
                 if (_mmpUninstallAction != null)
                 {
@@ -146,26 +155,96 @@ namespace BlueSkyMod
                     Invoke(_mmpUninstallAction, "Danger");
                 }
 
-                // Build Main Page layout & sections.
+                // Build tabbed Main Page layout & sections.
                 object mainPage = modType.GetProperty("MainPage", BindingFlags.Public | BindingFlags.Instance)?.GetValue(mod);
                 if (mainPage != null)
                 {
-                    Invoke(mainPage, "Layout", Enum.Parse(pageLayoutType, "Stacked"));
+                    object appliesLive       = Enum.Parse(appliesType, "Live");
+                    object appliesReloadSave = Enum.Parse(appliesType, "ReloadSave");
+                    object layoutTwoColumns  = Enum.Parse(layoutType, "TwoColumns");
+                    object layoutList        = Enum.Parse(layoutType, "List");
+                    Func<bool> canEditConfig = CanEditGameplayConfigFromMmp;
 
-                    object overview = Invoke(mainPage, "AddSection", "overview", "Runtime Overview", "Status-Übersicht");
+                    Invoke(mainPage, "Layout", Enum.Parse(pageLayoutType, "Tabs"));
+
+                    object overview = Invoke(mainPage, "AddSection", "overview", "Overview", "Übersicht");
                     if (overview != null)
                     {
-                        Invoke(overview, "Layout", Enum.Parse(layoutType, "TwoColumns"));
+                        Invoke(overview, "Layout", layoutTwoColumns);
                         Invoke(overview, "Info", "build_variant", "Build Variant", "Build-Variante", (Func<string>)(() => BuildVariant));
                         Invoke(overview, "Info", "runtime_state", "Mod Status", "Mod-Status", (Func<string>)GetMmpRuntimeStateText);
                         Invoke(overview, "Info", "session_mode", "Session", "Sitzung", (Func<string>)GetMmpSessionModeText);
+                        Invoke(overview, "Info", "config_sync", "Config Sync", "Konfig-Sync", (Func<string>)GetMmpConfigSyncStatusText);
+                        Invoke(overview, "Info", "effective_price", "Effective Blue Sky Value", "Effektiver Blue-Sky-Wert", (Func<string>)(() => $"${ActiveConfig.EffectiveBlueSkyPrice:0}"));
                         Invoke(overview, "Info", "active_lang", "Language", "Sprache", (Func<string>)(() => _activeStrings.Code));
                     }
 
-                    object maintenance = Invoke(mainPage, "AddSection", "maintenance", "Settings & Safe Uninstall", "Einstellungen & Sichere Deinstallation");
+                    object pricing = Invoke(mainPage, "AddSection", "pricing", "Pricing & Economy", "Preise & Wirtschaft");
+                    if (pricing != null)
+                    {
+                        Invoke(pricing, "Layout", layoutList);
+                        Invoke(pricing, "Note",
+                            "Host / Singleplayer only. Updates live and auto-syncs to co-op clients (clients cannot edit).",
+                            "Nur für Host / Einzelspieler. Aktualisiert live und synchronisiert an Koop-Clients (Clients gesperrt).");
+
+                        AddMmpLiveSetting(pricing, "bs_base_price", _prefBlueSkyBasePrice, appliesLive, canEditConfig,
+                            "Base market price ($) of Blue Sky Meth before multiplier (default: 450).",
+                            "Basis-Marktwert ($) von Blue Sky Meth vor Multiplikator (Standard: 450).");
+                        AddMmpLiveSetting(pricing, "bs_price_mult", _prefBlueSkyPriceMultiplier, appliesLive, canEditConfig,
+                            "Multiplier applied to Blue Sky and Blue Sky mix base prices (default: 1.0).",
+                            "Multiplikator für Blue-Sky- und Blue-Sky-Mix-Basispreise (Standard: 1,0).");
+                        AddMmpLiveSetting(pricing, "bs_mix_base_price", _prefBlueSkyMixBasePrice, appliesLive, canEditConfig,
+                            "Base price ($) inherited by custom Blue Sky mixes before effect bonuses (default: 340).",
+                            "Basispreis ($) für eigene Blue-Sky-Mixe vor Effekt-Boni (Standard: 340).");
+                        AddMmpLiveSetting(pricing, "ephedrine_price", _prefPureEphedrinePrice, appliesLive, canEditConfig,
+                            "Purchase price ($) of Pure Ephedrine at Shirley's shop, Delivery App, and Dead Drops (default: 150).",
+                            "Kaufpreis ($) für Reines Ephedrin in Shirleys Shop, Liefer-App & Dead-Drops (Standard: 150).");
+                        AddMmpLiveSetting(pricing, "purity_value_bonus", _prefPurityValueBonus, appliesLive, canEditConfig,
+                            "Extra base-value bonus from '99.1% Pure' on mixes (0.35 = +35%, default: 0.35).",
+                            "Zusätzlicher Basiswert-Bonus durch '99,1 % rein' bei Mixen (0,35 = +35 %, Standard: 0,35).");
+                    }
+
+                    object production = Invoke(mainPage, "AddSection", "production", "Production & Effects", "Produktion & Effekte");
+                    if (production != null)
+                    {
+                        Invoke(production, "Layout", layoutList);
+                        Invoke(production, "Note",
+                            "Host / Singleplayer only. Syncs live to co-op clients (locked for joining clients).",
+                            "Nur für Host / Einzelspieler. Synchronisiert live an Koop-Clients (für beitretende Clients gesperrt).");
+
+                        AddMmpLiveSetting(production, "ephedrine_stack", _prefPureEphedrineStackLimit, appliesLive, canEditConfig,
+                            "Maximum stack size for Pure Ephedrine (default: 50).",
+                            "Maximale Stapelgröße für Reines Ephedrin (Standard: 50).");
+                        AddMmpLiveSetting(production, "lab_oven_yield", _prefLabOvenYield, appliesLive, canEditConfig,
+                            "Number of Blue Sky crystals produced per Lab Oven cook (default: 10).",
+                            "Anzahl produzierter Blue-Sky-Kristalle pro Laborofen-Durchgang (Standard: 10).");
+                        AddMmpLiveSetting(production, "cook_time_mins", _prefCookTimeMinutes, appliesLive, canEditConfig,
+                            "Chemistry Station cook time in in-game minutes (default: 300).",
+                            "Kochdauer an der Chemiestation in Spielminuten (Standard: 300).");
+                        AddMmpLiveSetting(production, "bs_addictiveness", _prefBlueSkyAddictiveness, appliesLive, canEditConfig,
+                            "Addictiveness of Blue Sky and '99.1% Pure' (1.0 = 100%, default: 1.0).",
+                            "Suchtpotenzial von Blue Sky und '99,1 % rein' (1,0 = 100 %, Standard: 1,0).");
+                        AddMmpLiveSetting(production, "player_speed_mult", _prefPlayerSpeedMultiplier, appliesLive, canEditConfig,
+                            "Player movement speed multiplier while high on Blue Sky (1.35 = +35%, default: 1.35).",
+                            "Spieler-Laufgeschwindigkeits-Multiplikator unter Blue Sky (1,35 = +35 %, Standard: 1,35).");
+                        AddMmpLiveSetting(production, "player_fov_boost", _prefPlayerFovBoost, appliesLive, canEditConfig,
+                            "Extra camera FOV in degrees while high on Blue Sky (0 disables, default: 10).",
+                            "Zusätzliches Sichtfeld (FOV) in Grad unter Blue Sky (0 deaktiviert, Standard: 10).");
+                        AddMmpLiveSetting(production, "player_cam_shake", _prefPlayerCameraShake, appliesLive, canEditConfig,
+                            "Initial camera shake intensity on hit (0 disables, default: 0.28).",
+                            "Anfängliches Kamerawackeln beim Konsum (0 deaktiviert, Standard: 0,28).");
+                        AddMmpLiveSetting(production, "player_vis_intensity", _prefPlayerVisualIntensity, appliesLive, canEditConfig,
+                            "Post-processing intensity for saturation, chromatic aberration & bloom (0 disables, default: 1.0).",
+                            "Post-Processing-Intensität für Sättigung, chromatische Aberration & Bloom (0 deaktiviert, Standard: 1,0).");
+                        AddMmpLiveSetting(production, "npc_speed_mult", _prefNpcSpeedMultiplier, appliesLive, canEditConfig,
+                            "NPC/customer walk speed multiplier when using Blue Sky (default: 1.85).",
+                            "Laufgeschwindigkeits-Multiplikator für Kunden/NPCs unter Blue Sky (Standard: 1,85).");
+                    }
+
+                    object maintenance = Invoke(mainPage, "AddSection", "maintenance", "Safe Uninstall", "Sichere Deinstallation");
                     if (maintenance != null)
                     {
-                        Invoke(maintenance, "Layout", Enum.Parse(layoutType, "List"));
+                        Invoke(maintenance, "Layout", layoutList);
                         Invoke(maintenance, "Note",
                             "Backups are saved to UserData\\BlueSkyMod_Backups before scrubbing. Host / Singleplayer only for live uninstall.",
                             "Backups werden vor dem Bereinigen unter UserData\\BlueSkyMod_Backups erstellt. Live-Deinstallation nur für Host / Einzelspieler.");
@@ -175,7 +254,7 @@ namespace BlueSkyMod
                             object prefEl = Invoke(maintenance, "Setting", "uninstall_next_load", _prefUninstallOnNextLoad);
                             if (prefEl != null)
                             {
-                                Invoke(prefEl, "Applies", Enum.Parse(appliesType, "ReloadSave"));
+                                Invoke(prefEl, "Applies", appliesReloadSave);
                                 Invoke(prefEl, "Hint",
                                     "When enabled, the next loaded save is backed up and scrubbed before loading, then this resets to false.",
                                     "Wenn aktiv, wird der nächste geladene Spielstand gesichert, bereinigt und der Schalter zurückgesetzt.");
@@ -350,6 +429,23 @@ namespace BlueSkyMod
             catch { return false; }
         }
 
+        private static void AddMmpLiveSetting(
+            object section, string id, object prefEntry, object appliesLive,
+            Func<bool> enabledIf, string hintEn, string hintDe)
+        {
+            if (section == null || prefEntry == null) return;
+            object el = Invoke(section, "Setting", id, prefEntry);
+            if (el == null) return;
+            if (appliesLive != null) Invoke(el, "Applies", appliesLive);
+            if (enabledIf != null)   Invoke(el, "EnabledIf", enabledIf);
+            Invoke(el, "Hint", hintEn, hintDe);
+        }
+
+        private static bool CanEditGameplayConfigFromMmp()
+        {
+            return !_uninstallRunning && !IsMultiplayerClient();
+        }
+
         private static void OnMmpPageShown(string pageId)
         {
             if (_mmpMod == null) return;
@@ -361,6 +457,11 @@ namespace BlueSkyMod
                     var lm = Singleton<LoadManager>.Instance;
                     if (lm != null && lm.IsGameLoaded)
                     {
+                        if (IsMultiplayerClient())
+                            PullHostConfigFromLobby();
+                        else
+                            PublishConfigToLobbyIfHost();
+
                         if (!_mmpStationReady && _labRecipe != null)
                             _mmpStationReady = TryInjectSingletonStationCanvas();
                         if (!_mmpShopsReady && PristinePseudo != null)
@@ -441,11 +542,11 @@ namespace BlueSkyMod
         {
             return
                 $"v{ModVersion} ({BuildVariant})\n" +
-                "- Updated for MelonLoader 0.7.5 and Schedule I 0.4.8.\n" +
-                "- Full ModManagerPlus integration (live status, health/repair, safe uninstall UI).\n" +
-                "- Added co-op RPC safety nets for CreateMixRecipe, SetPrice, and rejoin station sync.\n" +
-                "- Scrubs 0.4.8 Messages item references cleanly during mid-save uninstall.\n" +
-                "- Added 8-language localization and Pure Ephedrine in Shirley's Delivery App & dead drops.";
+                "- Exposed 14 live gameplay settings (pricing, multiplier, yield, cook time, effects) via MelonPreferences.\n" +
+                "- Organized ModManagerPlus page into Overview, Pricing, Production & Effects, and Safe Uninstall tabs.\n" +
+                "- Added Host-only real-time Steam Lobby co-op config sync (clients stay locked to Host values).\n" +
+                "- Fixed IL2CPP folded-code instance patches and debounced slider network broadcasts.\n" +
+                "- Updated for MelonLoader 0.7.5, Schedule I 0.4.8, and S1API Forked 3.3.0+.";
         }
 
         private static Assembly FindLoadedAssembly(string simpleName)
