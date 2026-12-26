@@ -188,85 +188,162 @@ namespace BlueSkyMod
                 if (iconManager.GetIcon(BlueSkyIds.BlueSky, "baggie", true) == null)
                 {
                     // Fast path on menu reloads / co-op rejoins: reuse already-generated & masked sprites
-                    // without re-running 4 slow 3D GPU renders.
+                    // without re-running slow 3D GPU renders.
                     if (TryInjectCachedBlueSkyIcons(iconManager, iconsList))
                     {
                         _iconsInjectedForManagerId = managerId;
                         return iconsList.Count - beforeCount;
                     }
 
-                    iconManager.GenerateRuntimeIcons(BlueSkyIds.BlueSky);
-
-                    // Keep the exact original TintIcon color on Blue Sky crystals:
-                    // - "none" (unpackaged) uses BlueSky.Icon directly
-                    // - packaged items ("baggie", "jar", "brick", ...) diff the native Blue Sky 3D render
-                    //   against the matching vanilla meth 3D render so ONLY crystal pixels receive CyanCrystalColor
-                    //   while baggies, zippers, jars, and lids stay completely untinted.
-                    // Destroy replaced runtime sprites immediately (avoids GPU texture leaks) and untrack
-                    // cached Blue Sky icons from _runtimeIcons so DestroyRuntimeIcons() on exit-to-menu
-                    // does not destroy BlueSky.Icon or _tintCache sprites.
-                    var runtimeIcons = iconManager._runtimeIcons;
-                    _cachedBlueSkyIcons.Clear();
-                    bool allPackagingsCached = true;
-                    for (int i = 0; i < iconsList.Count; i++)
+                    // Optimized path: render ONLY actual packaged IDs via GenerateRuntimeProductTexture
+                    // (skips the wasted "none" 3D GPU render and throwaway intermediate Sprites).
+                    var packagings = iconManager.Packaging;
+                    if (packagings != null && packagings.Length > 0 && BlueSky.Icon != null)
                     {
-                        var pIcon = iconsList[i];
-                        if (pIcon == null || pIcon.ProductID != BlueSkyIds.BlueSky) continue;
-
-                        if (string.Equals(pIcon.PackagingID, "none", StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (BlueSky.Icon != null)
-                            {
-                                ReplaceRuntimeProductIcon(pIcon, BlueSky.Icon, runtimeIcons);
-                                _cachedBlueSkyIcons.Add((pIcon.PackagingID, BlueSky.Icon));
-                            }
-                            else
-                            {
-                                allPackagingsCached = false;
-                            }
-                            continue;
-                        }
-
-                        string cacheKey = $"bluesky_pkg_mask|{pIcon.PackagingID}|{CyanCrystalColor.r},{CyanCrystalColor.g},{CyanCrystalColor.b}";
-                        if (_tintCache.TryGetValue(cacheKey, out Sprite cachedPkg) && cachedPkg != null)
-                        {
-                            ReplaceRuntimeProductIcon(pIcon, cachedPkg, runtimeIcons);
-                            _cachedBlueSkyIcons.Add((pIcon.PackagingID, cachedPkg));
-                            continue;
-                        }
-
-                        Texture2D vanillaTex = null;
-                        try
-                        {
-                            vanillaTex = iconManager.GenerateRuntimeProductTexture(pm.DefaultMeth.ID, pIcon.PackagingID);
-                            if (vanillaTex != null && pIcon.Icon != null)
-                            {
-                                Sprite masked = TintPackagedCrystalOnly(vanillaTex, pIcon.Icon, CyanCrystalColor, cacheKey);
-                                ReplaceRuntimeProductIcon(pIcon, masked, runtimeIcons);
-                                if (masked != null)
-                                    _cachedBlueSkyIcons.Add((pIcon.PackagingID, masked));
-                                else
-                                    allPackagingsCached = false;
-                            }
-                            else
-                            {
-                                allPackagingsCached = false;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            allPackagingsCached = false;
-                            LogWarnOnce("pkg-mask-" + pIcon.PackagingID, $"Matching crystal tint for '{pIcon.PackagingID}' failed: {ex.Message}");
-                        }
-                        finally
-                        {
-                            if (vanillaTex != null)
-                                UnityEngine.Object.Destroy(vanillaTex);
-                        }
-                    }
-
-                    if (!allPackagingsCached)
                         _cachedBlueSkyIcons.Clear();
+                        bool allPackagingsCached = true;
+
+                        // "none" (unpackaged) uses BlueSky.Icon directly — zero 3D render cost.
+                        if (iconManager.GetIcon(BlueSkyIds.BlueSky, "none", true) == null)
+                        {
+                            iconsList.Add(new ProductIconManager.ProductIcon
+                            {
+                                name        = BlueSkyIds.BlueSky + "_none",
+                                ProductID   = BlueSkyIds.BlueSky,
+                                PackagingID = "none",
+                                Icon        = BlueSky.Icon
+                            });
+                        }
+                        _cachedBlueSkyIcons.Add(("none", BlueSky.Icon));
+
+                        for (int i = 0; i < packagings.Length; i++)
+                        {
+                            var pkg = packagings[i];
+                            string pkgId = pkg?.ID;
+                            if (string.IsNullOrEmpty(pkgId) || string.Equals(pkgId, "none", StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            Sprite existingPkgIcon = iconManager.GetIcon(BlueSkyIds.BlueSky, pkgId, true);
+                            if (existingPkgIcon != null)
+                            {
+                                _cachedBlueSkyIcons.Add((pkgId, existingPkgIcon));
+                                continue;
+                            }
+
+                            string cacheKey = $"bluesky_pkg_mask|{pkgId}|{CyanCrystalColor.r},{CyanCrystalColor.g},{CyanCrystalColor.b}";
+                            Sprite finalSprite = null;
+                            if (_tintCache.TryGetValue(cacheKey, out Sprite cachedPkg) && cachedPkg != null)
+                            {
+                                finalSprite = cachedPkg;
+                            }
+                            else
+                            {
+                                Texture2D blueTex = null;
+                                Texture2D vanillaTex = null;
+                                try
+                                {
+                                    blueTex    = iconManager.GenerateRuntimeProductTexture(BlueSkyIds.BlueSky, pkgId);
+                                    vanillaTex = iconManager.GenerateRuntimeProductTexture(pm.DefaultMeth.ID, pkgId);
+                                    if (vanillaTex != null && blueTex != null)
+                                        finalSprite = TintPackagedCrystalOnlyTextures(vanillaTex, blueTex, CyanCrystalColor, cacheKey);
+                                }
+                                catch (Exception ex)
+                                {
+                                    LogWarnOnce("pkg-mask-" + pkgId, $"Matching crystal tint for '{pkgId}' failed: {ex.Message}");
+                                }
+                                finally
+                                {
+                                    if (vanillaTex != null) UnityEngine.Object.Destroy(vanillaTex);
+                                    if (blueTex != null)    UnityEngine.Object.Destroy(blueTex);
+                                }
+                            }
+
+                            if (finalSprite != null)
+                            {
+                                iconsList.Add(new ProductIconManager.ProductIcon
+                                {
+                                    name        = BlueSkyIds.BlueSky + "_" + pkgId,
+                                    ProductID   = BlueSkyIds.BlueSky,
+                                    PackagingID = pkgId,
+                                    Icon        = finalSprite
+                                });
+                                _cachedBlueSkyIcons.Add((pkgId, finalSprite));
+                            }
+                            else
+                            {
+                                allPackagingsCached = false;
+                            }
+                        }
+
+                        if (!allPackagingsCached)
+                            _cachedBlueSkyIcons.Clear();
+                    }
+                    else
+                    {
+                        // Defensive fallback if a future game update changes ProductIconManager.Packaging.
+                        iconManager.GenerateRuntimeIcons(BlueSkyIds.BlueSky);
+                        var runtimeIcons = iconManager._runtimeIcons;
+                        _cachedBlueSkyIcons.Clear();
+                        bool allPackagingsCached = true;
+                        for (int i = 0; i < iconsList.Count; i++)
+                        {
+                            var pIcon = iconsList[i];
+                            if (pIcon == null || pIcon.ProductID != BlueSkyIds.BlueSky) continue;
+
+                            if (string.Equals(pIcon.PackagingID, "none", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (BlueSky.Icon != null)
+                                {
+                                    ReplaceRuntimeProductIcon(pIcon, BlueSky.Icon, runtimeIcons);
+                                    _cachedBlueSkyIcons.Add((pIcon.PackagingID, BlueSky.Icon));
+                                }
+                                else
+                                {
+                                    allPackagingsCached = false;
+                                }
+                                continue;
+                            }
+
+                            string cacheKey = $"bluesky_pkg_mask|{pIcon.PackagingID}|{CyanCrystalColor.r},{CyanCrystalColor.g},{CyanCrystalColor.b}";
+                            if (_tintCache.TryGetValue(cacheKey, out Sprite cachedPkg) && cachedPkg != null)
+                            {
+                                ReplaceRuntimeProductIcon(pIcon, cachedPkg, runtimeIcons);
+                                _cachedBlueSkyIcons.Add((pIcon.PackagingID, cachedPkg));
+                                continue;
+                            }
+
+                            Texture2D vanillaTex = null;
+                            try
+                            {
+                                vanillaTex = iconManager.GenerateRuntimeProductTexture(pm.DefaultMeth.ID, pIcon.PackagingID);
+                                if (vanillaTex != null && pIcon.Icon != null)
+                                {
+                                    Sprite masked = TintPackagedCrystalOnly(vanillaTex, pIcon.Icon, CyanCrystalColor, cacheKey);
+                                    ReplaceRuntimeProductIcon(pIcon, masked, runtimeIcons);
+                                    if (masked != null)
+                                        _cachedBlueSkyIcons.Add((pIcon.PackagingID, masked));
+                                    else
+                                        allPackagingsCached = false;
+                                }
+                                else
+                                {
+                                    allPackagingsCached = false;
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                allPackagingsCached = false;
+                                LogWarnOnce("pkg-mask-" + pIcon.PackagingID, $"Matching crystal tint for '{pIcon.PackagingID}' failed: {ex.Message}");
+                            }
+                            finally
+                            {
+                                if (vanillaTex != null)
+                                    UnityEngine.Object.Destroy(vanillaTex);
+                            }
+                        }
+
+                        if (!allPackagingsCached)
+                            _cachedBlueSkyIcons.Clear();
+                    }
                 }
 
                 int addedNative = iconsList.Count - beforeCount;
@@ -403,6 +480,45 @@ namespace BlueSkyMod
             }
         }
 
+        private static Sprite TintPackagedCrystalOnlyTextures(Texture2D vanillaTex, Texture2D blueTex, Color32 tint, string cacheKey)
+        {
+            if (vanillaTex == null || blueTex == null) return null;
+
+            if (_tintCache.TryGetValue(cacheKey, out Sprite cached) && cached != null)
+                return cached;
+
+            if (vanillaTex.width != blueTex.width || vanillaTex.height != blueTex.height)
+                return null;
+
+            Color32[] vPixels = ReadTexturePixels(vanillaTex);
+            Color32[] bPixels = ReadTexturePixels(blueTex);
+            if (vPixels == null || bPixels == null || vPixels.Length != bPixels.Length)
+                return null;
+
+            ApplyCrystalMaskDiff(vPixels, bPixels, tint);
+
+            Texture2D newTex = new Texture2D(vanillaTex.width, vanillaTex.height, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.DontUnloadUnusedAsset
+            };
+            try
+            {
+                newTex.SetPixels32(vPixels);
+                newTex.Apply(false, true);
+
+                Rect rect = new Rect(0f, 0f, newTex.width, newTex.height);
+                Sprite sprite = Sprite.Create(newTex, rect, new Vector2(0.5f, 0.5f), 100f);
+                sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
+                _tintCache[cacheKey] = sprite;
+                return sprite;
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(newTex);
+                throw;
+            }
+        }
+
         private static Sprite TintPackagedCrystalOnly(Texture2D vanillaTex, Sprite blueSprite, Color32 tint, string cacheKey)
         {
             if (vanillaTex == null || blueSprite == null || blueSprite.texture == null)
@@ -420,29 +536,7 @@ namespace BlueSkyMod
             if (vPixels == null || bPixels == null || vPixels.Length != bPixels.Length)
                 return blueSprite;
 
-            for (int i = 0; i < vPixels.Length; i++)
-            {
-                Color32 v = vPixels[i];
-                if (v.a <= 20) continue;
-
-                Color32 b = bPixels[i];
-                int dr = b.r > v.r ? b.r - v.r : v.r - b.r;
-                int dg = b.g > v.g ? b.g - v.g : v.g - b.g;
-                int db = b.b > v.b ? b.b - v.b : v.b - b.b;
-                int diff = dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db);
-                if (diff <= 3) continue;
-
-                float t = diff >= 21 ? 1f : (diff - 3) / 18f;
-                int tr = (v.r * tint.r) / 255;
-                int tg = (v.g * tint.g) / 255;
-                int tb = (v.b * tint.b) / 255;
-
-                vPixels[i] = new Color32(
-                    (byte)Mathf.Clamp((int)(v.r + (tr - v.r) * t + 0.5f), 0, 255),
-                    (byte)Mathf.Clamp((int)(v.g + (tg - v.g) * t + 0.5f), 0, 255),
-                    (byte)Mathf.Clamp((int)(v.b + (tb - v.b) * t + 0.5f), 0, 255),
-                    v.a);
-            }
+            ApplyCrystalMaskDiff(vPixels, bPixels, tint);
 
             Texture2D newTex = new Texture2D(vanillaTex.width, vanillaTex.height, TextureFormat.RGBA32, false)
             {
@@ -467,6 +561,33 @@ namespace BlueSkyMod
             {
                 UnityEngine.Object.Destroy(newTex);
                 throw;
+            }
+        }
+
+        private static void ApplyCrystalMaskDiff(Color32[] vPixels, Color32[] bPixels, Color32 tint)
+        {
+            for (int i = 0; i < vPixels.Length; i++)
+            {
+                Color32 v = vPixels[i];
+                if (v.a <= 20) continue;
+
+                Color32 b = bPixels[i];
+                int dr = b.r > v.r ? b.r - v.r : v.r - b.r;
+                int dg = b.g > v.g ? b.g - v.g : v.g - b.g;
+                int db = b.b > v.b ? b.b - v.b : v.b - b.b;
+                int diff = dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db);
+                if (diff <= 3) continue;
+
+                float t = diff >= 21 ? 1f : (diff - 3) / 18f;
+                int tr = (v.r * tint.r) / 255;
+                int tg = (v.g * tint.g) / 255;
+                int tb = (v.b * tint.b) / 255;
+
+                vPixels[i] = new Color32(
+                    (byte)Mathf.Clamp((int)(v.r + (tr - v.r) * t + 0.5f), 0, 255),
+                    (byte)Mathf.Clamp((int)(v.g + (tg - v.g) * t + 0.5f), 0, 255),
+                    (byte)Mathf.Clamp((int)(v.b + (tb - v.b) * t + 0.5f), 0, 255),
+                    v.a);
             }
         }
 
