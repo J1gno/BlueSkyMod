@@ -175,23 +175,23 @@ namespace BlueSkyMod
                 _labRecipeInjectedCanvasId = canvasId;
         }
 
-        private static void CookOperationPrefix()
+        private static void CookOperationPrefix(ChemistryStation __instance)
         {
-            if (_suppressInjectionThisLoad) return;
+            if (_suppressInjectionThisLoad || __instance == null) return;
             try { EnsureLabRecipeResolvable(); }
             catch (Exception ex) { LogWarnOnce("cookop-prefix", $"Cook-operation safety net failed: {ex.Message}"); }
         }
 
-        private static void ReceiveRecipeFieldPrefix()
+        private static void ReceiveRecipeFieldPrefix(ConfigurationReplicator __instance)
         {
-            if (_suppressInjectionThisLoad) return;
+            if (_suppressInjectionThisLoad || __instance == null) return;
             try { EnsureLabRecipeResolvable(); }
             catch (Exception ex) { LogWarnOnce("recipe-repl-prefix", $"Recipe config replication safety net failed: {ex.Message}"); }
         }
 
-        private static void OvenCookOperationPrefix()
+        private static void OvenCookOperationPrefix(LabOven __instance)
         {
-            if (_suppressInjectionThisLoad || _definitionsReady) return;
+            if (_suppressInjectionThisLoad || _definitionsReady || __instance == null) return;
             try
             {
                 if (CoreSystemsReady())
