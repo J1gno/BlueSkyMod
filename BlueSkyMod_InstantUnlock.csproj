@@ -8,6 +8,7 @@
     <IntermediateOutputPath>obj\InstantUnlock\$(Configuration)\$(TargetFramework)\</IntermediateOutputPath>
     <RootNamespace>BlueSkyMod</RootNamespace>
     <LangVersion>latest</LangVersion>
+    <RepositoryUrl>https://github.com/J1gno/BlueSkyMod</RepositoryUrl>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <DefineConstants>INSTANT_UNLOCK</DefineConstants>
   </PropertyGroup>
@@ -20,6 +21,7 @@
     <Compile Include="UninstallWorkflow.cs" />
     <Compile Include="BlueSkySaveCleaner.cs" />
     <Compile Include="BlueSkyLocalization.cs" />
+    <Compile Include="ModManagerPlusCompat.cs" />
   </ItemGroup>
 
   <ItemGroup>
