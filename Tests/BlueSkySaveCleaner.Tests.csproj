@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="..\BlueSkySaveCleaner.cs" Link="BlueSkySaveCleaner.cs" />
     <Compile Include="..\BlueSkyLocalization.cs" Link="BlueSkyLocalization.cs" />
+    <Compile Include="..\BlueSkyConfigValues.cs" Link="BlueSkyConfigValues.cs" />
     <Compile Include="SaveCleanerTests.cs" />
   </ItemGroup>
 
