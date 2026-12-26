@@ -12,6 +12,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using Newtonsoft.Json;
@@ -105,7 +106,7 @@ namespace BlueSkyMod
             string saveName = Path.GetFileName(trimmed);
             if (string.IsNullOrEmpty(saveName)) saveName = "SaveGame";
 
-            string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
             string backupDir = Path.Combine(backupRoot, $"{saveName}_{stamp}");
             int suffix = 1;
             while (Directory.Exists(backupDir))
