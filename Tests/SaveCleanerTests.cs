@@ -30,6 +30,7 @@ internal static class SaveCleanerTests
         Run("DeliveriesDeadDropsAndShopStockCleanup", TestDeliveriesDeadDropsAndShopStockCleanup);
         Run("LocalizationResolutionAndFallbacks", TestLocalizationResolutionAndFallbacks);
         Run("CoopInventoriesVehiclesAndMessageReplacements", TestCoopInventoriesVehiclesAndMessageReplacements);
+        Run("ConfigValuesClampingAndLobbyWireRoundTrip", TestConfigValuesClampingAndLobbyWireRoundTrip);
 
         Console.WriteLine($"SaveCleanerTests: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
@@ -948,6 +949,69 @@ internal static class SaveCleanerTests
         {
             if (Directory.Exists(saveDir)) Directory.Delete(saveDir, true);
         }
+    }
+
+    private static void TestConfigValuesClampingAndLobbyWireRoundTrip()
+    {
+        var defaults = BlueSkyConfigValues.Defaults;
+        Assert(defaults.EffectiveBlueSkyPrice == 450f, "Default EffectiveBlueSkyPrice should be 450.");
+        Assert(defaults.EffectiveMixBasePrice == 340f, "Default EffectiveMixBasePrice should be 340.");
+
+        var custom = new BlueSkyConfigValues
+        {
+            BlueSkyBasePrice        = 600f,
+            BlueSkyPriceMultiplier  = 1.5f,
+            BlueSkyMixBasePrice     = 400f,
+            PureEphedrinePrice      = 225f,
+            PurityValueBonus        = 0.5f,
+            PureEphedrineStackLimit = 100,
+            LabOvenYield            = 15,
+            CookTimeMinutes         = 180,
+            BlueSkyAddictiveness    = 0.85f,
+            PlayerSpeedMultiplier   = 1.6f,
+            PlayerFovBoost          = 15f,
+            PlayerCameraShake       = 0.1f,
+            PlayerVisualIntensity   = 0.75f,
+            NpcSpeedMultiplier      = 2.1f
+        };
+
+        Assert(custom.EffectiveBlueSkyPrice == 900f, "Custom EffectiveBlueSkyPrice should be 600 * 1.5 = 900.");
+        Assert(custom.EffectiveMixBasePrice == 600f, "Custom EffectiveMixBasePrice should be 400 * 1.5 = 600.");
+
+        string wire = custom.Serialize();
+        Assert(BlueSkyConfigValues.TryParse(wire, out var roundTripped), "Serialized config failed to parse.");
+        Assert(roundTripped == custom, "Round-tripped config did not match original values.");
+
+        var extreme = new BlueSkyConfigValues
+        {
+            BlueSkyBasePrice        = float.NaN,
+            BlueSkyPriceMultiplier  = 999f,
+            BlueSkyMixBasePrice     = -10f,
+            PureEphedrinePrice      = float.PositiveInfinity,
+            PurityValueBonus        = -5f,
+            PureEphedrineStackLimit = 0,
+            LabOvenYield            = 999,
+            CookTimeMinutes         = -100,
+            BlueSkyAddictiveness    = 2.5f,
+            PlayerSpeedMultiplier   = 0.1f,
+            PlayerFovBoost          = 120f,
+            PlayerCameraShake       = -1f,
+            PlayerVisualIntensity   = 99f,
+            NpcSpeedMultiplier      = 50f
+        }.Clamped();
+
+        Assert(extreme.BlueSkyBasePrice == BlueSkyConfigValues.DefaultBlueSkyBasePrice, "NaN base price should fall back to default.");
+        Assert(extreme.BlueSkyPriceMultiplier == BlueSkyConfigValues.MaxPriceMult, "Price multiplier should clamp to max.");
+        Assert(extreme.BlueSkyMixBasePrice == BlueSkyConfigValues.MinBasePrice, "Mix base price should clamp to min.");
+        Assert(extreme.PureEphedrinePrice == BlueSkyConfigValues.DefaultPureEphedrinePrice, "Infinity ephedrine price should fall back to default.");
+        Assert(extreme.PureEphedrineStackLimit == BlueSkyConfigValues.MinStackLimit, "Stack limit should clamp to min.");
+        Assert(extreme.LabOvenYield == BlueSkyConfigValues.MaxLabOvenYield, "Lab oven yield should clamp to max.");
+        Assert(extreme.CookTimeMinutes == BlueSkyConfigValues.MinCookTimeMins, "Cook time should clamp to min.");
+        Assert(extreme.BlueSkyAddictiveness == BlueSkyConfigValues.MaxAddictiveness, "Addictiveness should clamp to max.");
+
+        Assert(!BlueSkyConfigValues.TryParse(null, out _), "Null payload should fail.");
+        Assert(!BlueSkyConfigValues.TryParse("v2|450|1|340", out _), "Wrong wire version should fail.");
+        Assert(!BlueSkyConfigValues.TryParse("v1|NaN|1|340|150|0.35|50|10|300|1|1.35|10|0.28|1|1.85", out _), "NaN payload should fail.");
     }
 }
 
