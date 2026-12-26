@@ -33,6 +33,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.NPCs.Framework;
 using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.Product;
+using Il2CppScheduleOne.Property;
 using Il2CppScheduleOne.StationFramework;
 using Il2CppScheduleOne.Storage;
 using Il2CppScheduleOne.Tools;
@@ -540,7 +541,8 @@ namespace BlueSkyMod
             {
                 try
                 {
-                    CreateAndRegisterRecipes();
+                    if (_labRecipe == null)
+                        CreateAndRegisterRecipes(allowHeapScan: false);
                     TryInjectSingletonStationCanvas();
                 }
                 catch (Exception ex)
@@ -967,9 +969,21 @@ namespace BlueSkyMod
 
                 if (scanSceneSuppliers)
                 {
-                    var suppliers = FindAllLoadedObjects<Supplier>();
-                    for (int i = 0; i < suppliers.Length; i++)
-                        StripPristinePseudoFromSupplierData(suppliers[i]?.SupplierData);
+                    var registry = NPCManager.NPCRegistry;
+                    if (registry != null && registry.Count > 0)
+                    {
+                        for (int i = 0; i < registry.Count; i++)
+                        {
+                            if (TryCast(registry[i], out Supplier s))
+                                StripPristinePseudoFromSupplierData(s.SupplierData);
+                        }
+                    }
+                    else
+                    {
+                        var suppliers = FindAllLoadedObjects<Supplier>();
+                        for (int i = 0; i < suppliers.Length; i++)
+                            StripPristinePseudoFromSupplierData(suppliers[i]?.SupplierData);
+                    }
                 }
             }
             catch { }
@@ -1168,28 +1182,66 @@ namespace BlueSkyMod
 
                 if (!found && canOwnBlueSkyInWorld)
                 {
-                    var storages = FindAllLoadedObjects<StorageEntity>();
-                    for (int i = 0; i < storages.Length; i++)
+                    var ownedProps = Property.OwnedProperties;
+                    if (ownedProps != null && ownedProps.Count > 0)
                     {
-                        var s = storages[i];
-                        if (s != null && s.gameObject.scene.IsValid() && SlotsContainItem(s.ItemSlots, BlueSkyIds.BlueSky))
+                        for (int i = 0; i < ownedProps.Count && !found; i++)
                         {
-                            found = true;
-                            break;
+                            var container = ownedProps[i]?.Container;
+                            if (container == null) continue;
+                            var storages = container.GetComponentsInChildren<StorageEntity>(true);
+                            if (storages == null) continue;
+                            for (int j = 0; j < storages.Length; j++)
+                            {
+                                var s = storages[j];
+                                if (s != null && SlotsContainItem(s.ItemSlots, BlueSkyIds.BlueSky))
+                                {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var storages = FindAllLoadedObjects<StorageEntity>();
+                        for (int i = 0; i < storages.Length; i++)
+                        {
+                            var s = storages[i];
+                            if (s != null && s.gameObject.scene.IsValid() && SlotsContainItem(s.ItemSlots, BlueSkyIds.BlueSky))
+                            {
+                                found = true;
+                                break;
+                            }
                         }
                     }
                 }
 
                 if (!found && canOwnBlueSkyInWorld)
                 {
-                    var dealers = FindAllLoadedObjects<Dealer>();
-                    for (int i = 0; i < dealers.Length; i++)
+                    var npcRegistry = NPCManager.NPCRegistry;
+                    if (npcRegistry != null && npcRegistry.Count > 0)
                     {
-                        var d = dealers[i];
-                        if (d != null && d.gameObject.scene.IsValid() && SlotsContainItem(d.ItemSlots, BlueSkyIds.BlueSky))
+                        for (int i = 0; i < npcRegistry.Count; i++)
                         {
-                            found = true;
-                            break;
+                            if (TryCast(npcRegistry[i], out Dealer d) && SlotsContainItem(d.ItemSlots, BlueSkyIds.BlueSky))
+                            {
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var dealers = FindAllLoadedObjects<Dealer>();
+                        for (int i = 0; i < dealers.Length; i++)
+                        {
+                            var d = dealers[i];
+                            if (d != null && d.gameObject.scene.IsValid() && SlotsContainItem(d.ItemSlots, BlueSkyIds.BlueSky))
+                            {
+                                found = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -1486,13 +1538,15 @@ namespace BlueSkyMod
 
         // Chemistry Station recipe for Blue Meth (title, cook duration, ingredients, output quantity).
         // NOTE: If you change the output item or quantity, update `BlueSkyIds.LabRecipeId` in BlueSkySaveCleaner.cs.
-        private static void CreateAndRegisterRecipes()
+        private static void CreateAndRegisterRecipes(bool allowHeapScan = true)
         {
             if (_labRecipe != null) return;
 
             var acid       = Registry.GetItem(BlueSkyIds.VanillaAcid);
             var phosphorus = Registry.GetItem(BlueSkyIds.VanillaPhosphorus);
-            StationRecipe vanillaLiquidMethRecipe = FindVanillaStationRecipe(BlueSkyIds.VanillaLiquidMeth);
+            StationRecipe vanillaLiquidMethRecipe = FindVanillaStationRecipe(BlueSkyIds.VanillaLiquidMeth, allowHeapScan);
+            if (vanillaLiquidMethRecipe == null && !allowHeapScan)
+                return;
 
             if (PristinePseudo == null || LiquidBlue == null || BlueSky == null)
                 LogWarn("One or more custom definitions failed to create — dependent recipes will be skipped.");
@@ -1529,7 +1583,7 @@ namespace BlueSkyMod
             return new StationRecipe.IngredientQuantity { Items = items, Quantity = quantity };
         }
 
-        private static StationRecipe FindVanillaStationRecipe(string productItemId)
+        private static StationRecipe FindVanillaStationRecipe(string productItemId, bool allowHeapScan = true)
         {
             try
             {
@@ -1545,6 +1599,8 @@ namespace BlueSkyMod
                 }
             }
             catch { }
+
+            if (!allowHeapScan) return null;
 
             var allRecipes = FindAllLoadedObjects<StationRecipe>();
             for (int i = 0; i < allRecipes.Length; i++)
@@ -1563,6 +1619,7 @@ namespace BlueSkyMod
                 bool shopsDone     = false;
                 bool deliveryDone  = false;
                 bool suppliersDone = false;
+                bool triedSupplierHeapFallback = false;
                 float waited       = 0f;
 
                 while (waited < 30f)
@@ -1572,10 +1629,14 @@ namespace BlueSkyMod
                     if (shopsDone && !deliveryDone)
                         deliveryDone = TryInjectPristinePseudoIntoDeliveryShops();
                     if (!suppliersDone)
-                        suppliersDone = TryInjectPristinePseudoIntoSuppliers();
+                    {
+                        bool doFallback = waited >= 10f && !triedSupplierHeapFallback;
+                        if (doFallback) triedSupplierHeapFallback = true;
+                        suppliersDone = TryInjectPristinePseudoIntoSuppliers(allowHeapFallback: doFallback);
+                    }
 
                     if (shopsDone && deliveryDone && suppliersDone) break;
-                    waited += 0.5f;
+                    waited += 0.25f;
                     yield return _shopPollWait;
                 }
 
@@ -1748,12 +1809,24 @@ namespace BlueSkyMod
         }
 
         // Ensures suppliers selling vanilla Pseudo (Shirley Watts) also offer Pure Ephedrine via Messages dead drops.
-        private static bool TryInjectPristinePseudoIntoSuppliers()
+        private static bool TryInjectPristinePseudoIntoSuppliers(bool allowHeapFallback = false)
         {
             if (PristinePseudo == null) return false;
             try
             {
                 bool syncedAny = false;
+                var npcRegistry = NPCManager.NPCRegistry;
+                if (npcRegistry != null && npcRegistry.Count > 0)
+                {
+                    for (int i = 0; i < npcRegistry.Count; i++)
+                    {
+                        if (TryCast(npcRegistry[i], out Supplier s) && TryInjectPristinePseudoIntoSupplierData(s.SupplierData))
+                            syncedAny = true;
+                    }
+                    if (syncedAny || !allowHeapFallback)
+                        return syncedAny;
+                }
+
                 var suppliers = FindAllLoadedObjects<Supplier>();
                 for (int i = 0; i < suppliers.Length; i++)
                 {
