@@ -62,11 +62,10 @@ Quick reference for the main places to customize values, items, visuals, or hook
 | What you want to change | File | Section / Method |
 |---|---|---|
 | Mod name, author, version, Nexus ID | `Main.cs` | Assembly attributes & `ModVersion` |
-| MelonPreferences entries | `Main.cs` | `OnInitializeMelon` |
+| MelonPreferences & live balance config (14 sliders + MP sync) | `BlueSkyConfig.cs` / `BlueSkyConfigValues.cs` | `InitConfigPreferences` / `Defaults` |
 | Harmony patches (e.g. after a game update) | `Main.cs` | `OnInitializeMelon` (`TryPatch` calls) |
 | Item IDs, effect ID, recipe IDs | `BlueSkySaveCleaner.cs` | `BlueSkyIds`, `ModTokens`, `IsBaseModItemId` / `IsModEffectId` / `IsModRecipeId` |
-| Blue Sky prices, mix base price, addictiveness, NPC speed | `ItemDefinitions.cs` | Top balance constants |
-| Pure Ephedrine price, stack limit, quality, rank unlock | `ItemDefinitions.cs` | `CreatePristinePseudo` |
+| Pure Ephedrine rank unlock & station item | `ItemDefinitions.cs` | `CreatePristinePseudo` |
 | Liquid Meth (Blue) & Lab Oven yield (`ProductQuantity`) | `ItemDefinitions.cs` | `CreateLiquidBlue` |
 | Blue Sky Meth name, crystal material & appearance | `ItemDefinitions.cs` | `CreateBlueSky` |
 | `99.1% Pure` effect name, description, tier, value bonus | `ItemDefinitions.cs` | `GetOrCreateBlueSkyEffect` |
@@ -90,7 +89,9 @@ Quick reference for the main places to customize values, items, visuals, or hook
 ├── StationInjection.cs            # Chemistry Station UI, MP RPC safety nets, Lab Oven shatter visuals
 ├── VisualsAndAvatars.cs           # Palette, runtime icon tinting, stored/held/MP avatar visuals
 ├── BlueSkyLocalization.cs         # 8-language localization synced with Schedule I 0.4.8
-├── ModManagerPlusCompat.cs        # Soft-reflection ModManagerPlus integration (UI, status, health, uninstall)
+├── BlueSkyConfigValues.cs         # Pure-C# config defaults, ranges, clamping & Steam Lobby wire codec
+├── BlueSkyConfig.cs               # Real-time MelonPreferences sliders & Host-only Steam Lobby MP sync
+├── ModManagerPlusCompat.cs        # Soft-reflection ModManagerPlus integration (UI tabs, status, health, uninstall)
 ├── UninstallWorkflow.cs           # Safe mid-save uninstall workflow (`Uninstall From Current Save`, `UninstallOnNextLoad`, `bluesky_uninstall`)
 ├── BlueSkySaveCleaner.cs          # Pure-C# ID registry (`BlueSkyIds`) & JSON save scrubber
 ├── Tests/
