@@ -155,7 +155,7 @@ namespace BlueSkyMod
 
         private static void EnsureLabRecipeResolvable()
         {
-            if (_labRecipe == null)
+            if (!_definitionsReady || _labRecipe == null)
             {
                 if (!CoreSystemsReady()) return;
                 EnsureCoreDefinitionsCreated(false);
@@ -166,9 +166,13 @@ namespace BlueSkyMod
 
             var canvas = Singleton<ChemistryStationInterface>.Instance;
             if (canvas == null) return;
+            int canvasId = canvas.GetInstanceID();
+            if (canvasId == _labRecipeInjectedCanvasId) return;
             var recipes = canvas.Recipes;
             if (recipes != null && !ContainsRecipe(recipes, _labRecipe.name))
                 InjectRecipeIntoCanvas(canvas);
+            if (recipes != null && ContainsRecipe(recipes, _labRecipe.name))
+                _labRecipeInjectedCanvasId = canvasId;
         }
 
         private static void CookOperationPrefix()
@@ -235,6 +239,7 @@ namespace BlueSkyMod
                 if (existingEntry != null)
                 {
                     RegisterRecipeEntrySelectable(canvas, entries, existingEntry);
+                    if (!_mmpStationReady) { _mmpStationReady = true; UpdateModManagerPlusStatus(); }
                     return;
                 }
             }
@@ -249,6 +254,7 @@ namespace BlueSkyMod
                         if (e?.Recipe != null && e.Recipe.name == _labRecipe.name)
                         {
                             RegisterRecipeEntrySelectable(canvas, null, e);
+                            if (!_mmpStationReady) { _mmpStationReady = true; UpdateModManagerPlusStatus(); }
                             return;
                         }
                     }
@@ -286,6 +292,7 @@ namespace BlueSkyMod
                     }));
             }
 
+            if (!_mmpStationReady) { _mmpStationReady = true; UpdateModManagerPlusStatus(); }
             LogMsg("Injected 'Blue Meth' recipe entry into Chemistry Station UI.");
         }
 
