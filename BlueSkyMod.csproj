@@ -20,6 +20,8 @@
     <Compile Include="UninstallWorkflow.cs" />
     <Compile Include="BlueSkySaveCleaner.cs" />
     <Compile Include="BlueSkyLocalization.cs" />
+    <Compile Include="BlueSkyConfigValues.cs" />
+    <Compile Include="BlueSkyConfig.cs" />
     <Compile Include="ModManagerPlusCompat.cs" />
   </ItemGroup>
 
