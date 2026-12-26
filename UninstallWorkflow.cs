@@ -191,6 +191,7 @@ namespace BlueSkyMod
             }
 
             _uninstallRunning = true;
+            UpdateModManagerPlusStatus();
             _uninstallToken = MelonCoroutines.Start(UninstallActiveSaveRoutine(saveFolder));
         }
 
@@ -332,6 +333,7 @@ namespace BlueSkyMod
                 LogBoth($"Blue Sky uninstall complete! {stats.FormatSummary()}");
                 LogBoth($"Backup saved to: {backupPath}");
                 LogBoth($"Returning to Main Menu without re-saving. Close the game and delete {ModFileName} (on host and all clients).");
+                MmpNotify("Ok", "Save backed up & cleaned. Returning to Main Menu.", "Spielstand gesichert & bereinigt. Zurück zum Hauptmenü.");
 
                 yield return new WaitForSecondsRealtime(0.5f);
 
@@ -343,6 +345,7 @@ namespace BlueSkyMod
                     _blockGameSavesForUninstall = false;
                 _uninstallRunning = false;
                 _uninstallToken = null;
+                UpdateModManagerPlusStatus();
             }
         }
 
