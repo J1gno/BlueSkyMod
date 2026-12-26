@@ -612,9 +612,12 @@ namespace BlueSkyMod
                     obj["minsUntilDeadDropReady"] = -1;
             }
 
+            changed |= ScrubMessageItemReplacement(obj, stats, ctx);
+
             foreach (var prop in obj.Properties())
             {
-                if (prop.Name == "Text" || (prop.Name == "NPCs" && dataType == "NPCCollectionData"))
+                if ((prop.Name == "Text" && prop.Value.Type == JTokenType.String) ||
+                    (prop.Name == "NPCs" && dataType == "NPCCollectionData"))
                     continue;
 
                 if (prop.Value is JObject childObj)
@@ -1174,6 +1177,43 @@ namespace BlueSkyMod
             if (moveItem["SourceGUID"] != null) moveItem["SourceGUID"] = "";
             if (moveItem["DestinationGUID"] != null) moveItem["DestinationGUID"] = "";
             stats.ItemsRemoved++;
+            return true;
+        }
+
+        // Converts Schedule I 0.4.8+ MessageConversation `Arg.Item` (Type == 9) replacements referencing
+        // scrubbed mod item IDs into plain `Arg.Literal` (Type == 0) text so past chats stay readable
+        // without logging missing-registry warnings or rendering `[?]`.
+        private static bool ScrubMessageItemReplacement(JObject obj, ScrubStats stats, ScrubContext ctx)
+        {
+            if (obj["Type"]?.Type != JTokenType.Integer || obj["Type"].Value<int>() != 9)
+                return false;
+            if (!(obj["Strings"] is JArray strings) || strings.Count == 0 || strings[0].Type != JTokenType.String)
+                return false;
+
+            string itemId = strings[0].Value<string>();
+            if (!IsModItemId(itemId, ctx))
+                return false;
+
+            string label;
+            if (string.Equals(itemId, BlueSkyIds.BlueSky, StringComparison.OrdinalIgnoreCase))
+                label = "Blue Sky";
+            else if (string.Equals(itemId, BlueSkyIds.PristinePseudo, StringComparison.OrdinalIgnoreCase))
+                label = "Pure Ephedrine";
+            else if (string.Equals(itemId, BlueSkyIds.LiquidBlue, StringComparison.OrdinalIgnoreCase))
+                label = "Liquid Meth (Blue)";
+            else
+                label = "Blue Sky Mix";
+
+            int qty = 0;
+            if (obj["Ints"] is JArray ints && ints.Count > 0 && ints[0].Type == JTokenType.Integer)
+                qty = ints[0].Value<int>();
+
+            obj["Type"] = 0;
+            strings[0] = qty > 0 ? $"{qty}x {label}" : label;
+            if (obj["Ints"] is JArray intArr)
+                intArr.Clear();
+
+            stats.ProductEntriesRemoved++;
             return true;
         }
 
