@@ -52,14 +52,14 @@ using S1Npc = Il2CppScheduleOne.NPCs.NPC;
 [assembly: System.Reflection.AssemblyMetadata("MMP.Categories", "BlueSkyMod")]
 [assembly: System.Reflection.AssemblyMetadata("MMP.Description", "Adds Heavenly Pure Ephedrine, Liquid Meth (Blue), Blue Sky Meth, the exclusive 99.1% Pure effect, 8-language localization, co-op held visuals, and a safe mid-save uninstaller.")]
 [assembly: System.Reflection.AssemblyMetadata("MMP.DescriptionDe", "Fügt himmlisches Reines Ephedrin, Flüssiges Meth (Blau), Blue Sky Meth, den exklusiven 99,1%-Rein-Effekt, 8 Sprachen, Koop-Visuals und einen sicheren Mid-Save-Uninstaller hinzu.")]
-[assembly: System.Reflection.AssemblyMetadata("MMP.Changelog", "v1.9.5: Added 14 real-time configurable gameplay settings (prices, multiplier, yield, cook time, effects) with ModManagerPlus sliders, Phone App compatibility, strict Host-only Steam Lobby co-op sync, and IL2CPP stability fixes.")]
+[assembly: System.Reflection.AssemblyMetadata("MMP.Changelog", "v1.9.6: Faster save loading via native NPC/Property registries, direct packaged icon rendering (skips wasted 3D pass), tighter 0.25s shop sync, and deduplicated load passes — zero extra disk files.")]
 
 namespace BlueSkyMod
 {
     public partial class Main : MelonMod
     {
         // Bump ModVersion when publishing a new release.
-        public const string ModVersion = "1.9.5";
+        public const string ModVersion = "1.9.6";
         // Build variant is controlled by the `INSTANT_UNLOCK` define in BlueSkyMod_InstantUnlock.csproj.
 #if INSTANT_UNLOCK
         private const string BuildVariant = "InstantUnlock";
@@ -102,7 +102,7 @@ namespace BlueSkyMod
         private static object _postLoadToken;
         private static object _shopToken;
 
-        private static readonly WaitForSeconds _shopPollWait = new WaitForSeconds(0.5f);
+        private static readonly WaitForSeconds _shopPollWait = new WaitForSeconds(0.25f);
 
         private static MethodInfo _setSelectedRecipeMethod;
         private static bool _definitionsReady;
@@ -371,7 +371,8 @@ namespace BlueSkyMod
 
                 RefreshActiveLocale();
                 StartLobbyConfigSync();
-                EnsureCoreDefinitionsCreated(false);
+                if (!_definitionsReady)
+                    EnsureCoreDefinitionsCreated(false);
                 TryDiscoverExistingBlueSky(NetworkSingleton<ProductManager>.Instance);
 
                 elapsed = 0f;
