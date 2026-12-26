@@ -542,11 +542,10 @@ namespace BlueSkyMod
         {
             return
                 $"v{ModVersion} ({BuildVariant})\n" +
-                "- Exposed 14 live gameplay settings (pricing, multiplier, yield, cook time, effects) via MelonPreferences.\n" +
-                "- Organized ModManagerPlus page into Overview, Pricing, Production & Effects, and Safe Uninstall tabs.\n" +
-                "- Added Host-only real-time Steam Lobby co-op config sync (clients stay locked to Host values).\n" +
-                "- Fixed IL2CPP folded-code instance patches and debounced slider network broadcasts.\n" +
-                "- Updated for MelonLoader 0.7.5, Schedule I 0.4.8, and S1API Forked 3.3.0+.";
+                "- Faster save loads: replaced full Unity heap scans with native NPCRegistry & OwnedProperties lookups.\n" +
+                "- Faster first-load icons: skipped redundant 'none' 3D GPU render and throwaway intermediate sprites.\n" +
+                "- Faster Shirley shop/dead-drop readiness (0.25s poll) and skipped duplicate post-load config passes.\n" +
+                "- Includes all 14 live ModManagerPlus/Phone App settings and Host-only Steam Lobby co-op sync.";
         }
 
         private static Assembly FindLoadedAssembly(string simpleName)
