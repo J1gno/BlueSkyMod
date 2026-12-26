@@ -53,6 +53,11 @@ namespace BlueSkyMod
         private static readonly System.Collections.Generic.Dictionary<string, Sprite> _tintCache =
             new System.Collections.Generic.Dictionary<string, Sprite>(StringComparer.Ordinal);
 
+        // Cached native Blue Sky ProductIcon entries (packagingId -> Sprite) reused across menu reloads
+        // so subsequent loads skip redundant 3D GPU icon renders.
+        private static readonly System.Collections.Generic.List<(string PackagingId, Sprite Sprite)> _cachedBlueSkyIcons =
+            new System.Collections.Generic.List<(string PackagingId, Sprite Sprite)>();
+
         // Tags appended to networked avatar equippable paths so all clients render the right custom visuals.
         private const string BlueSkyAvatarSuffix          = "#bluesky";
         private const string BlueSkyProductPrefix         = "#bluesky:";
@@ -182,6 +187,14 @@ namespace BlueSkyMod
                 int beforeCount = iconsList.Count;
                 if (iconManager.GetIcon(BlueSkyIds.BlueSky, "baggie", true) == null)
                 {
+                    // Fast path on menu reloads / co-op rejoins: reuse already-generated & masked sprites
+                    // without re-running 4 slow 3D GPU renders.
+                    if (TryInjectCachedBlueSkyIcons(iconManager, iconsList))
+                    {
+                        _iconsInjectedForManagerId = managerId;
+                        return iconsList.Count - beforeCount;
+                    }
+
                     iconManager.GenerateRuntimeIcons(BlueSkyIds.BlueSky);
 
                     // Keep the exact original TintIcon color on Blue Sky crystals:
@@ -193,6 +206,8 @@ namespace BlueSkyMod
                     // cached Blue Sky icons from _runtimeIcons so DestroyRuntimeIcons() on exit-to-menu
                     // does not destroy BlueSky.Icon or _tintCache sprites.
                     var runtimeIcons = iconManager._runtimeIcons;
+                    _cachedBlueSkyIcons.Clear();
+                    bool allPackagingsCached = true;
                     for (int i = 0; i < iconsList.Count; i++)
                     {
                         var pIcon = iconsList[i];
@@ -203,6 +218,11 @@ namespace BlueSkyMod
                             if (BlueSky.Icon != null)
                             {
                                 ReplaceRuntimeProductIcon(pIcon, BlueSky.Icon, runtimeIcons);
+                                _cachedBlueSkyIcons.Add((pIcon.PackagingID, BlueSky.Icon));
+                            }
+                            else
+                            {
+                                allPackagingsCached = false;
                             }
                             continue;
                         }
@@ -211,6 +231,7 @@ namespace BlueSkyMod
                         if (_tintCache.TryGetValue(cacheKey, out Sprite cachedPkg) && cachedPkg != null)
                         {
                             ReplaceRuntimeProductIcon(pIcon, cachedPkg, runtimeIcons);
+                            _cachedBlueSkyIcons.Add((pIcon.PackagingID, cachedPkg));
                             continue;
                         }
 
@@ -222,10 +243,19 @@ namespace BlueSkyMod
                             {
                                 Sprite masked = TintPackagedCrystalOnly(vanillaTex, pIcon.Icon, CyanCrystalColor, cacheKey);
                                 ReplaceRuntimeProductIcon(pIcon, masked, runtimeIcons);
+                                if (masked != null)
+                                    _cachedBlueSkyIcons.Add((pIcon.PackagingID, masked));
+                                else
+                                    allPackagingsCached = false;
+                            }
+                            else
+                            {
+                                allPackagingsCached = false;
                             }
                         }
                         catch (Exception ex)
                         {
+                            allPackagingsCached = false;
                             LogWarnOnce("pkg-mask-" + pIcon.PackagingID, $"Matching crystal tint for '{pIcon.PackagingID}' failed: {ex.Message}");
                         }
                         finally
@@ -234,6 +264,9 @@ namespace BlueSkyMod
                                 UnityEngine.Object.Destroy(vanillaTex);
                         }
                     }
+
+                    if (!allPackagingsCached)
+                        _cachedBlueSkyIcons.Clear();
                 }
 
                 int addedNative = iconsList.Count - beforeCount;
@@ -288,6 +321,44 @@ namespace BlueSkyMod
             if (added > 0)
                 LogMsg($"Injected {added} packaged Blue Sky icon(s).");
             return added;
+        }
+
+        private static bool TryInjectCachedBlueSkyIcons(ProductIconManager iconManager, List<ProductIconManager.ProductIcon> iconsList)
+        {
+            if (iconManager == null || iconsList == null || _cachedBlueSkyIcons.Count == 0)
+                return false;
+
+            bool hasBaggie = false;
+            for (int i = 0; i < _cachedBlueSkyIcons.Count; i++)
+            {
+                if (_cachedBlueSkyIcons[i].Sprite == null)
+                {
+                    _cachedBlueSkyIcons.Clear();
+                    return false;
+                }
+                if (string.Equals(_cachedBlueSkyIcons[i].PackagingId, "baggie", StringComparison.OrdinalIgnoreCase))
+                    hasBaggie = true;
+            }
+            if (!hasBaggie)
+            {
+                _cachedBlueSkyIcons.Clear();
+                return false;
+            }
+
+            for (int i = 0; i < _cachedBlueSkyIcons.Count; i++)
+            {
+                var cached = _cachedBlueSkyIcons[i];
+                if (iconManager.GetIcon(BlueSkyIds.BlueSky, cached.PackagingId, true) != null)
+                    continue;
+                iconsList.Add(new ProductIconManager.ProductIcon
+                {
+                    name        = BlueSkyIds.BlueSky + "_" + cached.PackagingId,
+                    ProductID   = BlueSkyIds.BlueSky,
+                    PackagingID = cached.PackagingId,
+                    Icon        = cached.Sprite
+                });
+            }
+            return true;
         }
 
         private static void ReplaceRuntimeProductIcon(ProductIconManager.ProductIcon pIcon, Sprite replacement, List<ProductIconManager.ProductIcon> runtimeIcons)
@@ -502,11 +573,10 @@ namespace BlueSkyMod
         {
             public static void Postfix(LiquidMeth_StationItem __instance, StorableItemDefinition itemDefinition)
             {
-                if (_suppressInjectionThisLoad) return;
+                if (_suppressInjectionThisLoad || _liquidBluePtr == IntPtr.Zero || ReferenceEquals(__instance, null) || ReferenceEquals(itemDefinition, null)) return;
+                if (itemDefinition.Pointer != _liquidBluePtr) return;
                 try
                 {
-                    if (__instance == null || itemDefinition == null || itemDefinition.ID != BlueSkyIds.LiquidBlue) return;
-
                     if (!__instance.gameObject.activeSelf)
                         __instance.gameObject.SetActive(true);
 
@@ -550,12 +620,11 @@ namespace BlueSkyMod
         {
             public static void Postfix(StoredItem __instance, StorableItemInstance __0)
             {
-                if (_suppressInjectionThisLoad) return;
+                if (_suppressInjectionThisLoad || _pristinePseudoPtr == IntPtr.Zero || ReferenceEquals(__instance, null) || ReferenceEquals(__0, null)) return;
                 try
                 {
-                    if (__instance == null) return;
-                    var def = __0?.Definition;
-                    if (def == null || def.ID != BlueSkyIds.PristinePseudo) return;
+                    var def = __0.Definition;
+                    if (ReferenceEquals(def, null) || def.Pointer != _pristinePseudoPtr) return;
                     ApplyToAllRenderers(__instance.gameObject, ReplacePillMaterialsAction);
                 }
                 catch (Exception ex)
@@ -826,7 +895,7 @@ namespace BlueSkyMod
         {
             public static bool Prefix(S1Avatar __instance, string __0, ref AvatarEquippable __result)
             {
-                if (_inBlueSkyAvatarEquip || __instance == null || string.IsNullOrEmpty(__0))
+                if (_inBlueSkyAvatarEquip || string.IsNullOrEmpty(__0) || ReferenceEquals(__instance, null))
                     return true;
 
                 int hashIdx = __0.IndexOf('#');
