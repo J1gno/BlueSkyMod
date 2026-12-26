@@ -44,11 +44,15 @@ using Il2CppSystem.Collections.Generic;
 using S1Avatar = Il2CppScheduleOne.AvatarFramework.Avatar;
 using S1Npc = Il2CppScheduleOne.NPCs.NPC;
 
-// Mod identity shown in MelonLoader logs & Nexus Mods metadata.
-[assembly: MelonInfo(typeof(BlueSkyMod.Main), "Blue Sky Mod", BlueSkyMod.Main.ModVersion, "J1gno")]
+// Mod identity shown in MelonLoader logs & ModManagerPlus metadata.
+[assembly: MelonInfo(typeof(BlueSkyMod.Main), "Blue Sky Mod", BlueSkyMod.Main.ModVersion, "J1gno", "https://www.nexusmods.com/schedule1/mods/3235")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 [assembly: MelonAdditionalDependencies("S1API")]
-[assembly: System.Reflection.AssemblyMetadata("NexusModId", "3235")]
+[assembly: System.Reflection.AssemblyMetadata("MMP.NexusId", "3235")]
+[assembly: System.Reflection.AssemblyMetadata("MMP.Categories", "BlueSkyMod")]
+[assembly: System.Reflection.AssemblyMetadata("MMP.Description", "Adds Heavenly Pure Ephedrine, Liquid Meth (Blue), Blue Sky Meth, the exclusive 99.1% Pure effect, 8-language localization, co-op held visuals, and a safe mid-save uninstaller.")]
+[assembly: System.Reflection.AssemblyMetadata("MMP.DescriptionDe", "Fügt himmlisches Reines Ephedrin, Flüssiges Meth (Blau), Blue Sky Meth, den exklusiven 99,1%-Rein-Effekt, 8 Sprachen, Koop-Visuals und einen sicheren Mid-Save-Uninstaller hinzu.")]
+[assembly: System.Reflection.AssemblyMetadata("MMP.Changelog", "v1.9.4: MelonLoader 0.7.5 & Schedule I 0.4.8 compatibility, full ModManagerPlus integration, multiplayer RPC & rejoin hardening, 0.4.8 message uninstall cleanup, and hot-path optimizations.")]
 
 namespace BlueSkyMod
 {
@@ -83,6 +87,12 @@ namespace BlueSkyMod
         public static ItemDefinition LiquidBlue { get; private set; }
         public static MethDefinition BlueSky { get; private set; }
 
+        // Cached native IL2CPP object pointers for zero-overhead hot-path identity checks.
+        private static IntPtr _pristinePseudoPtr;
+        private static IntPtr _liquidBluePtr;
+        private static IntPtr _blueSkyPtr;
+        private static IntPtr _blueSkyEffectPtr;
+
         private static Effect _blueSkyEffect;
         private static GameObject _prefabHolder;
         private static GameObject _customPseudoStationPrefab;
@@ -97,6 +107,7 @@ namespace BlueSkyMod
         private static MethodInfo _setSelectedRecipeMethod;
         private static bool _definitionsReady;
         private static int _iconsInjectedForManagerId;
+        private static int _labRecipeInjectedCanvasId;
 
         private static readonly System.Collections.Generic.HashSet<string> _warnedKeys =
             new System.Collections.Generic.HashSet<string>();
@@ -147,6 +158,10 @@ namespace BlueSkyMod
             TryPatch(typeof(ProductIconManager), "Awake", Type.EmptyTypes, null, new HarmonyMethod(typeof(ProductIconManager_Awake_Patch), "Postfix"));
             if (PatchRpcLogicMethods(typeof(ProductManager), "RpcLogic___SetProductDiscovered", "SetProductDiscovered", new HarmonyMethod(typeof(ProductManager_SetProductDiscovered_Patch), "Prefix")) == 0)
                 LogWarn("ProductManager.SetProductDiscovered not found — co-op Blue Sky discovery consistency hook not applied.");
+            if (PatchRpcLogicMethods(typeof(ProductManager), "RpcLogic___CreateMixRecipe", "CreateMixRecipe", new HarmonyMethod(typeof(ProductManager_CreateMixRecipe_Patch), "Prefix")) == 0)
+                LogWarn("ProductManager.CreateMixRecipe not found — co-op Blue Sky mix recipe safety-net hook not applied.");
+            if (PatchRpcLogicMethods(typeof(ProductManager), "RpcLogic___SetPrice", "SetPrice", new HarmonyMethod(typeof(ProductManager_SetPrice_Patch), "Prefix")) == 0)
+                LogWarn("ProductManager.SetPrice not found — co-op Blue Sky price sync safety-net hook not applied.");
 
             // Localization text overrides & live locale change tracking on Schedule I 0.4.8+.
             TryPatch(typeof(BaseItemDefinition), "get_Name", Type.EmptyTypes, new HarmonyMethod(typeof(BaseItemDefinition_Name_Patch), "Prefix"), null);
@@ -202,13 +217,22 @@ namespace BlueSkyMod
             GameLifecycle.OnPreLoad      += OnPreLoad;
             GameLifecycle.OnLoadComplete += OnLoadComplete;
 
+            RegisterModManagerPlus();
+
             LogMsg($"Blue Sky Mod v{ModVersion} Initialized.");
+        }
+
+        public override void OnLateInitializeMelon()
+        {
+            RegisterModManagerPlus();
+            UpdateModManagerPlusStatus();
         }
 
         public override void OnDeinitializeMelon()
         {
             GameLifecycle.OnPreLoad      -= OnPreLoad;
             GameLifecycle.OnLoadComplete -= OnLoadComplete;
+            UnregisterModManagerPlus();
             CancelRoutines();
             if (_uninstallToken != null) { MelonCoroutines.Stop(_uninstallToken); _uninstallToken = null; }
             _uninstallRunning = false;
@@ -224,6 +248,7 @@ namespace BlueSkyMod
                 _suppressInjectionThisLoad = false;
                 _blockGameSavesForUninstall = false;
                 ResetLoadState();
+                UpdateModManagerPlusStatus();
                 ShowPendingUninstallMenuPopup();
             }
         }
@@ -241,7 +266,10 @@ namespace BlueSkyMod
             CancelRoutines();
             ClearLocalPlayerBlueSkyEffects();
             _definitionsReady                = false;
+            _mmpShopsReady                   = false;
+            _mmpStationReady                 = false;
             _iconsInjectedForManagerId       = 0;
+            _labRecipeInjectedCanvasId       = 0;
             _effectRegisteredProductManagerId = 0;
             _unlockableAddedForLevelManagerId = 0;
             _customFallbackAvatarEquipActive = false;
@@ -250,7 +278,7 @@ namespace BlueSkyMod
             _blueSkyAffectedNpcIds.Clear();
             _pendingAvatarEquips.Clear();
             _warnedKeys.Clear();
-            RemovePristinePseudoFromSupplierDatas();
+            RemovePristinePseudoFromSupplierDatas(scanSceneSuppliers: false);
         }
 
         private static void CacheReflectionMetadata()
@@ -359,12 +387,16 @@ namespace BlueSkyMod
                     CreateAndRegisterRecipes();
 
                 bool canvasReady = TryInjectSingletonStationCanvas();
+                _mmpStationReady = canvasReady;
                 if (!canvasReady)
                     LogWarn("Chemistry Station canvas not ready after load — Blue Meth will be added when a station opens.");
 
-                if (_shopToken == null && !TryInjectPristinePseudoIntoShops())
+                bool shopsReady = TryInjectPristinePseudoIntoShops();
+                _mmpShopsReady = shopsReady;
+                if (_shopToken == null && !shopsReady)
                     _shopToken = MelonCoroutines.Start(InjectShopListingsRoutine());
 
+                UpdateModManagerPlusStatus();
                 sw.Stop();
                 LogMsg($"Blue Sky v{ModVersion} ({BuildVariant}) Injection Complete ({sw.ElapsedMilliseconds} ms of post-load work, station canvas ready: {canvasReady}).");
             }
