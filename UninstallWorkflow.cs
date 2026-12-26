@@ -62,9 +62,9 @@ namespace BlueSkyMod
 
         public static class SaveManager_Save_Patch
         {
-            public static bool Prefix()
+            public static bool Prefix(SaveManager __instance)
             {
-                if (!_blockGameSavesForUninstall)
+                if (__instance == null || !_blockGameSavesForUninstall)
                     return true;
                 LogWarnOnce("uninstall-save-blocked", "Blocked a game save while Blue Sky uninstall cleanup is active so cleaned files are not overwritten.");
                 return false;
@@ -73,8 +73,9 @@ namespace BlueSkyMod
 
         public static class LoadManager_StartGame_Patch
         {
-            public static void Prefix(SaveInfo __0)
+            public static void Prefix(LoadManager __instance, SaveInfo __0)
             {
+                if (__instance == null) return;
                 bool backupCreated = false;
                 string backupPath = null;
                 try
@@ -144,9 +145,11 @@ namespace BlueSkyMod
 
         public static class LoadManager_JoinGame_Patch
         {
-            public static void Prefix()
+            public static void Prefix(LoadManager __instance)
             {
+                if (__instance == null) return;
                 ResetLoadState();
+                _joiningAsClient = true;
                 _suppressInjectionThisLoad = false;
                 _blockGameSavesForUninstall = false;
             }
