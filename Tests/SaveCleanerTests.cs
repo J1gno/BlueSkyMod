@@ -29,6 +29,7 @@ internal static class SaveCleanerTests
         Run("SlotFiltersLegacyContractsAndSpecialCustomers", TestSlotFiltersLegacyContractsAndSpecialCustomers);
         Run("DeliveriesDeadDropsAndShopStockCleanup", TestDeliveriesDeadDropsAndShopStockCleanup);
         Run("LocalizationResolutionAndFallbacks", TestLocalizationResolutionAndFallbacks);
+        Run("CoopInventoriesVehiclesAndMessageReplacements", TestCoopInventoriesVehiclesAndMessageReplacements);
 
         Console.WriteLine($"SaveCleanerTests: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
@@ -813,6 +814,140 @@ internal static class SaveCleanerTests
         Assert(BlueSkyLocalization.Resolve("   ") == BlueSkyLocalization.English, "whitespace fallback failed");
         Assert(BlueSkyLocalization.Resolve("ko-KR") == BlueSkyLocalization.English, "unknown locale fallback failed");
         Assert(BlueSkyLocalization.Resolve("espresso") == BlueSkyLocalization.English, "prefix collision ('es' vs 'espresso') failed");
+    }
+
+    private static void TestCoopInventoriesVehiclesAndMessageReplacements()
+    {
+        string saveDir = CreateTempDir();
+        try
+        {
+            WriteJson(Path.Combine(saveDir, "Products.json"), new JObject
+            {
+                ["DataType"] = "ProductManagerData",
+                ["CreatedMeth"] = new JArray
+                {
+                    new JObject { ["ID"] = "bluecuke", ["Properties"] = new JArray("bluesky_purity", "energizing") }
+                },
+                ["MixRecipes"] = new JArray
+                {
+                    new JObject { ["Product"] = "meth_bluesky", ["Mixer"] = "cuke", ["Output"] = "bluecuke" }
+                }
+            });
+
+            string hostInvPath = Path.Combine(saveDir, "Players", "Player_0", "Inventory.json");
+            WriteJson(hostInvPath, new JObject
+            {
+                ["Items"] = new JArray(
+                    new JObject { ["DataType"] = "MethData", ["GameVersion"] = "0.4.8f10", ["ID"] = "meth_bluesky", ["Quantity"] = 16, ["PackagingID"] = "baggie" }.ToString(Formatting.None),
+                    new JObject { ["DataType"] = "QualityItemData", ["GameVersion"] = "0.4.8f10", ["ID"] = "pseudo_pristine", ["Quantity"] = 25 }.ToString(Formatting.None),
+                    new JObject { ["DataType"] = "ItemData", ["GameVersion"] = "0.4.8f10", ["ID"] = "baseballbat", ["Quantity"] = 1 }.ToString(Formatting.None)
+                )
+            });
+
+            string clientInvPath = Path.Combine(saveDir, "Players", "Player_76561198407791635", "Inventory.json");
+            WriteJson(clientInvPath, new JObject
+            {
+                ["Items"] = new JArray(
+                    new JObject { ["DataType"] = "MethData", ["GameVersion"] = "0.4.8f10", ["ID"] = "bluecuke", ["Quantity"] = 5 }.ToString(Formatting.None),
+                    new JObject { ["DataType"] = "ItemData", ["GameVersion"] = "0.4.8f10", ["ID"] = "ogkush", ["Quantity"] = 8 }.ToString(Formatting.None)
+                )
+            });
+
+            string vehiclesPath = Path.Combine(saveDir, "OwnedVehicles.json");
+            WriteJson(vehiclesPath, new JObject
+            {
+                ["DataType"] = "VehicleCollectionData",
+                ["Vehicles"] = new JArray
+                {
+                    new JObject
+                    {
+                        ["DataType"] = "VehicleData",
+                        ["VehicleContents"] = new JObject
+                        {
+                            ["Items"] = new JArray(
+                                new JObject { ["DataType"] = "MethData", ["GameVersion"] = "0.4.8f10", ["ID"] = "meth_bluesky", ["Quantity"] = 3, ["PackagingID"] = "jar" }.ToString(Formatting.None),
+                                new JObject { ["DataType"] = "ItemData", ["GameVersion"] = "0.4.8f10", ["ID"] = "acid", ["Quantity"] = 4 }.ToString(Formatting.None)
+                            )
+                        }
+                    }
+                }
+            });
+
+            var msgConv = new JObject
+            {
+                ["DataType"] = "MSGConversationData",
+                ["MessageHistory"] = new JArray
+                {
+                    new JObject
+                    {
+                        ["Text"] = new JObject
+                        {
+                            ["_replacements"] = new JArray
+                            {
+                                new JObject { ["Name"] = "Item", ["Value"] = new JObject { ["Type"] = 9, ["Strings"] = new JArray("meth_bluesky"), ["Ints"] = new JArray(2) } },
+                                new JObject { ["Name"] = "Item2", ["Value"] = new JObject { ["Type"] = 9, ["Strings"] = new JArray("bluecuke"), ["Ints"] = new JArray(1) } },
+                                new JObject { ["Name"] = "Item3", ["Value"] = new JObject { ["Type"] = 9, ["Strings"] = new JArray("pseudo_pristine"), ["Ints"] = new JArray() } },
+                                new JObject { ["Name"] = "Vanilla", ["Value"] = new JObject { ["Type"] = 9, ["Strings"] = new JArray("ogkush"), ["Ints"] = new JArray(3) } },
+                                new JObject { ["Name"] = "OtherMod", ["Value"] = new JObject { ["Type"] = 9, ["Strings"] = new JArray("other_mod_item"), ["Ints"] = new JArray(1) } }
+                            }
+                        }
+                    }
+                }
+            };
+
+            string npcsPath = Path.Combine(saveDir, "NPCs.json");
+            WriteJson(npcsPath, new JObject
+            {
+                ["DataType"] = "NPCCollectionData",
+                ["NPCs"] = new JArray
+                {
+                    new JObject
+                    {
+                        ["BaseData"] = "{}",
+                        ["AdditionalDatas"] = new JArray
+                        {
+                            new JObject { ["Name"] = "MessageConversation", ["Contents"] = msgConv.ToString(Formatting.None) }
+                        }
+                    }
+                }
+            });
+
+            var warnings = new List<string>();
+            BlueSkySaveCleaner.ScrubSaveFolder(saveDir, warnings.Add);
+            Assert(warnings.Count == 0, "Unexpected warnings: " + string.Join("; ", warnings));
+
+            var hostInv = (JArray)ReadJson(hostInvPath)["Items"];
+            Assert(JObject.Parse(hostInv[0].Value<string>())["ID"].Value<string>() == "", "Host Blue Sky slot not emptied.");
+            Assert(JObject.Parse(hostInv[1].Value<string>())["ID"].Value<string>() == "", "Host Pure Ephedrine slot not emptied.");
+            Assert(JObject.Parse(hostInv[2].Value<string>())["ID"].Value<string>() == "baseballbat", "Host vanilla item touched.");
+
+            var clientInv = (JArray)ReadJson(clientInvPath)["Items"];
+            Assert(JObject.Parse(clientInv[0].Value<string>())["ID"].Value<string>() == "", "Co-op client derived mix slot not emptied.");
+            Assert(JObject.Parse(clientInv[1].Value<string>())["ID"].Value<string>() == "ogkush", "Co-op client vanilla item touched.");
+
+            var vehItems = (JArray)ReadJson(vehiclesPath)["Vehicles"][0]["VehicleContents"]["Items"];
+            Assert(JObject.Parse(vehItems[0].Value<string>())["ID"].Value<string>() == "", "Vehicle Blue Sky jar slot not emptied.");
+            Assert(JObject.Parse(vehItems[1].Value<string>())["ID"].Value<string>() == "acid", "Vehicle vanilla item touched.");
+
+            var scrubbedNpc = ReadJson(npcsPath);
+            var scrubbedMsg = JObject.Parse(scrubbedNpc["NPCs"][0]["AdditionalDatas"][0]["Contents"].Value<string>());
+            var reps = (JArray)scrubbedMsg["MessageHistory"][0]["Text"]["_replacements"];
+
+            Assert(reps[0]["Value"]["Type"].Value<int>() == 0 && reps[0]["Value"]["Strings"][0].Value<string>() == "2x Blue Sky" && ((JArray)reps[0]["Value"]["Ints"]).Count == 0,
+                "Blue Sky 0.4.8 message replacement not converted to Literal.");
+            Assert(reps[1]["Value"]["Type"].Value<int>() == 0 && reps[1]["Value"]["Strings"][0].Value<string>() == "1x Blue Sky Mix",
+                "Derived Blue Sky mix 0.4.8 message replacement not converted to Literal.");
+            Assert(reps[2]["Value"]["Type"].Value<int>() == 0 && reps[2]["Value"]["Strings"][0].Value<string>() == "Pure Ephedrine",
+                "Pure Ephedrine 0.4.8 message replacement not converted to Literal.");
+            Assert(reps[3]["Value"]["Type"].Value<int>() == 9 && reps[3]["Value"]["Strings"][0].Value<string>() == "ogkush",
+                "Vanilla message replacement was modified.");
+            Assert(reps[4]["Value"]["Type"].Value<int>() == 9 && reps[4]["Value"]["Strings"][0].Value<string>() == "other_mod_item",
+                "Other-mod message replacement was modified.");
+        }
+        finally
+        {
+            if (Directory.Exists(saveDir)) Directory.Delete(saveDir, true);
+        }
     }
 }
 
