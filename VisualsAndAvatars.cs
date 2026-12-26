@@ -606,7 +606,7 @@ namespace BlueSkyMod
                         cookable.LiquidColor     = BlueLiquidColor;
                         cookable.SolidColor      = CyanCrystalColor;
                         cookable.Product         = BlueSky;
-                        cookable.ProductQuantity = 10;
+                        cookable.ProductQuantity = ActiveConfig.LabOvenYield;
                     }
                 }
                 catch (Exception ex)
