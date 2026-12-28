@@ -1,10 +1,15 @@
+<p align="center">
+  <img src="assets/nexus_banners/00_banner.jpg" alt="Blue Sky Mod — Heavenly Methamphetamine" width="900" />
+</p>
+
 # Blue Sky Mod (Schedule I)
 
-A MelonLoader (IL2CPP) mod for **Schedule I** that adds a full **Blue Sky Meth** production chain, custom **99.1% Pure** effect, synced multiplayer held-item/avatar visuals, and a built-in save cleaner for safe mod uninstallation.
+A MelonLoader (IL2CPP) mod for **Schedule I** that adds a full **Blue Sky Meth** production chain, custom **99.1% Pure** effect, 14 real-time configurable settings with Host-only co-op sync, synced multiplayer held-item/avatar visuals, and a built-in save cleaner for safe mod uninstallation.
 
 - **Author:** J1gno
+- **Current Version:** `v1.9.7` ([Nexus Mods #3235](https://www.nexusmods.com/schedule1/mods/3235))
 - **Target Branch:** Schedule I `0.4.9` IL2CPP (main Steam branch)
-- **Dependencies:** [MelonLoader](https://melonwiki.xyz/#/?id=requirements) `0.7.5+`, [S1API (Forked)](https://www.nexusmods.com/schedule1/mods/1194) `3.3.0+` (`S1API.Il2Cpp.MelonLoader.dll` + `Plugins` + `UserLibs`), and [ModManagerPlus](https://www.nexusmods.com/schedule1/mods/3416) (recommended for in-game UI, updates, and one-click safe uninstall — integrated via soft reflection with zero hard DLL dependency)
+- **Dependencies:** [MelonLoader](https://melonwiki.xyz/#/?id=requirements) `0.7.5+`, [S1API (Forked)](https://www.nexusmods.com/schedule1/mods/1194) `3.3.0+` (`S1API.Il2Cpp.MelonLoader.dll` + `Plugins` + `UserLibs`), and [ModManagerPlus](https://www.nexusmods.com/schedule1/mods/3416) (recommended for custom tabbed UI, live sliders, updates, and one-click safe uninstall — integrated via soft reflection with zero hard DLL dependency; [Mod Manager - Phone App](https://www.nexusmods.com/schedule1/mods/397) is also supported via `MelonPreferences`)
 
 ---
 
@@ -14,9 +19,10 @@ A MelonLoader (IL2CPP) mod for **Schedule I** that adds a full **Blue Sky Meth**
 - **Liquid Meth (Blue) (`liquid_meth_blue`):** Crafted at the Chemistry Station (`Blue Meth` recipe: Pure Ephedrine + Acid + Phosphorus).
 - **Blue Sky Meth (`meth_bluesky`):** Baked from Liquid Meth (Blue) in the Lab Oven with blue crystal shards, custom shatter particles, packaged icons, and synced third-person visuals (unpackaged, baggie, jar, and brick).
 - **`99.1% Pure` Effect (`bluesky_purity`):** Custom effect that vanilla mixes cannot roll. Mixes made from Blue Sky always keep it and inherit its value bonus (+35%) and addictiveness (100%), both configurable. Applies player/NPC visuals and speed effects cleanly across singleplayer and multiplayer.
+- **14 Live, Real-Time Configurable Settings:** All balance settings (pricing, price multiplier, mix base price, Pure Ephedrine price, `99.1% Pure` value bonus, stack limit, Lab Oven crystal yield capped at `20` to always fit the output slot, cook time, addictiveness, player speed/FOV/camera shake/visual FX intensity, and NPC walk speed) update live in-game via **ModManagerPlus**, **Mod Manager - Phone App**, or `UserData/MelonPreferences.cfg`. Asking prices stay within Schedule I's `$999` cap and automatically follow config edits (including changes made on the Main Menu).
 - **Host-Controlled Co-op:** The host's balance settings and build variant (Standard / Instant Unlock) sync to every player through the Steam lobby, and only the host can change them. Every player needs the same mod version; until the host's settings arrive, clients can't buy Pure Ephedrine, and the host gets an on-screen hint when a player has no Blue Sky Mod or a different version.
 - **8-Language Localization:** Automatically follows Schedule I's active language (EN, ES, FR, DE, IT, PT, JA, ZH).
-- **ModManagerPlus Integration & Safe Uninstallation:** Integrates with [ModManagerPlus](https://www.nexusmods.com/schedule1/mods/3416) for live status, feature health/repair, update checks, and one-click mid-save uninstallation (`Uninstall From Current Save` / `Uninstall On Next Load`), with `bluesky_uninstall` in the console kept as a fallback. Always backs up the save to `UserData/BlueSkyMod_Backups/` before scrubbing.
+- **Fast Loading & ModManagerPlus Integration:** Uses native `NPCRegistry` / `OwnedProperties` lookups and direct packaged icon rendering for fast save loads, and integrates with [ModManagerPlus](https://www.nexusmods.com/schedule1/mods/3416) for a tabbed settings page, live status, feature health/repair, update checks, balance reset, and one-click mid-save uninstallation (`Uninstall From Current Save` / `Uninstall On Next Load`), with `bluesky_uninstall` in the console kept as a fallback. Always backs up the save to `UserData/BlueSkyMod_Backups/` before scrubbing.
 
 ---
 
@@ -97,7 +103,9 @@ Quick reference for the main places to customize values, items, visuals, or hook
 ├── BlueSkySaveCleaner.cs          # Pure-C# ID registry (`BlueSkyIds`) & JSON save scrubber
 ├── Tests/
 │   ├── BlueSkySaveCleaner.Tests.csproj
-│   └── SaveCleanerTests.cs        # Automated regression tests for save scrubbing
+│   └── SaveCleanerTests.cs        # Automated tests for save scrubbing, localization & config/lobby codec
+├── assets/
+│   └── nexus_banners/             # Hero & section banner artwork for the Nexus Mods description
 ├── Directory.Build.props          # Shared build config & ScheduleIPath resolution
 ├── Directory.Build.props.user.example
 ├── BlueSkyMod.csproj              # Standard build
