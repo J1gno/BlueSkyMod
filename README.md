@@ -2,6 +2,16 @@
   <img src="assets/banners/00_banner.jpg" alt="Blue Sky Mod — Heavenly Methamphetamine" width="900" />
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-007ec6?style=flat" alt="License: GPLv3" /></a>
+  <a href="https://github.com/J1gno"><img src="https://img.shields.io/badge/Author-J1gno-58c4ff?style=flat" alt="Author: J1gno" /></a>
+  <a href="https://www.nexusmods.com/schedule1/mods/3235"><img src="https://img.shields.io/badge/Version-v1.9.7-f0b232?style=flat" alt="Version: v1.9.7" /></a>
+  <img src="https://img.shields.io/badge/Game-Schedule%20I%200.4.9%20(IL2CPP)-2eb8a6?style=flat" alt="Game: Schedule I 0.4.9 (IL2CPP)" />
+  <a href="https://melonwiki.xyz/#/?id=requirements"><img src="https://img.shields.io/badge/Loader-MelonLoader%200.7.5%2B-7ee0a8?style=flat" alt="Loader: MelonLoader 0.7.5+" /></a>
+  <a href="https://www.nexusmods.com/schedule1/mods/1194"><img src="https://img.shields.io/badge/S1API-Forked%203.3.0%2B-3ab2f2?style=flat" alt="S1API: Forked 3.3.0+" /></a>
+  <a href="https://www.nexusmods.com/schedule1/mods/3416"><img src="https://img.shields.io/badge/ModManagerPlus-Integrated-4f86f7?style=flat" alt="ModManagerPlus: Integrated" /></a>
+</p>
+
 # Blue Sky Mod (Schedule I)
 
 A MelonLoader (IL2CPP) mod for **Schedule I** that adds a full **Blue Sky Meth** production chain, custom **99.1% Pure** effect, 14 real-time configurable settings with Host-only co-op sync, synced multiplayer held-item/avatar visuals, and a built-in save cleaner for safe mod uninstallation.
