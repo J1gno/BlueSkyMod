@@ -15,6 +15,7 @@
 using System;
 using System.Collections;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using MelonLoader;
 using UnityEngine;
 using UnityEngine.Localization;
 using UnityEngine.Localization.Settings;
@@ -595,10 +596,7 @@ namespace BlueSkyMod
             PristinePseudo._icon             = TintIcon(basePseudo.Icon, PureEphedrinePillColor, true);
             PristinePseudo.AvailableInDemo   = true;
             // Standard build inherits vanilla Pseudo's unlock rank; InstantUnlock clears rank gating.
-#if INSTANT_UNLOCK
-            PristinePseudo.RequiresLevelToPurchase = false;
-            PristinePseudo.RequiredRank            = default;
-#endif
+            ApplyPureEphedrineRankGate(cfg.InstantUnlock);
 
             if (basePseudo.StationItem != null)
             {
@@ -627,6 +625,18 @@ namespace BlueSkyMod
 #else
             LogMsg("Registered Pure Ephedrine (Heavenly).");
 #endif
+        }
+
+        // The host's build variant decides the rank gate for everyone in co-op.
+        private static void ApplyPureEphedrineRankGate(bool instantUnlock)
+        {
+            if (!TryCast(Registry.GetItem(BlueSkyIds.VanillaPseudo), out QualityItemDefinition basePseudo)) return;
+            bool gated = !instantUnlock && basePseudo.RequiresLevelToPurchase;
+            PristinePseudo.RequiredRank = instantUnlock ? default : basePseudo.RequiredRank;
+            if (PristinePseudo.RequiresLevelToPurchase == gated) return;
+
+            PristinePseudo.RequiresLevelToPurchase = gated;
+            if (_mmpShopsReady) TryInjectPristinePseudoIntoShopInterfaces(); // refreshes lock state on open listings
         }
 
         // Liquid Meth (Blue) intermediate item & Lab Oven cook yield (`cookable.ProductQuantity`).
@@ -709,7 +719,6 @@ namespace BlueSkyMod
             BlueSky.BasePrice         = effectivePrice;
             BlueSky.MarketValue       = effectivePrice;
             BlueSky.BaseAddictiveness = cfg.BlueSkyAddictiveness;
-            _lastAppliedBlueSkyMarketValue = effectivePrice;
             BlueSky._icon             = TintIcon(pm.DefaultMeth.Icon, CyanCrystalColor);
             BlueSky.AvailableInDemo   = true;
 
@@ -1519,7 +1528,7 @@ namespace BlueSkyMod
 
             var prices = pm._productPrices;
             if (prices != null && !prices.ContainsKey(product))
-                prices.Add(product, product.MarketValue);
+                prices.Add(product, Mathf.Min(product.MarketValue, BlueSkyConfigValues.MaxAskingPrice));
         }
 
         private static void RegisterItemInRegistry(ItemDefinition item)
@@ -1612,7 +1621,13 @@ namespace BlueSkyMod
             return null;
         }
 
-        private IEnumerator InjectShopListingsRoutine()
+        private static void StartShopInjection()
+        {
+            if (_shopToken == null && PristinePseudo != null)
+                _shopToken = MelonCoroutines.Start(InjectShopListingsRoutine());
+        }
+
+        private static IEnumerator InjectShopListingsRoutine()
         {
             try
             {
@@ -1673,7 +1688,7 @@ namespace BlueSkyMod
 
         private static bool TryInjectPristinePseudoIntoShopInterfaces()
         {
-            if (PristinePseudo == null) return false;
+            if (PristinePseudo == null || AwaitingHostConfig) return false;
 
             bool injectedAny = false;
             try
@@ -1845,7 +1860,7 @@ namespace BlueSkyMod
 
         private static bool TryInjectPristinePseudoIntoSupplierData(SupplierNPCData data)
         {
-            if (PristinePseudo == null || data == null) return false;
+            if (PristinePseudo == null || data == null || AwaitingHostConfig) return false;
             var listings = data.DeliveryShopListings;
             if (listings == null || listings.Length == 0) return false;
 

@@ -9,8 +9,8 @@
 //   - Manual edits to UserData/MelonPreferences.cfg
 //
 // Multiplayer sync (zero extra dependencies):
-//   - The Lobby Host publishes active gameplay config to Schedule I's native
-//     Steam Lobby metadata (`SteamMatchmaking.SetLobbyData("blueskymod_cfg", ...)`).
+//   - The Lobby Host publishes active gameplay config and build variant to Schedule I's
+//     native Steam Lobby metadata (`SteamMatchmaking.SetLobbyData("blueskymod_cfg", ...)`).
 //   - Joined multiplayer clients pull and apply the Host's config in memory
 //     without overwriting their local `MelonPreferences.cfg`, and automatically
 //     revert to local config when returning to the Main Menu / Singleplayer.
@@ -18,6 +18,7 @@
 
 using System;
 using System.Collections;
+using System.IO;
 using MelonLoader;
 using MelonLoader.Preferences;
 using UnityEngine;
@@ -31,6 +32,7 @@ using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.Product;
 using Il2CppScheduleOne.StationFramework;
 using Il2CppScheduleOne.Tools;
+using Il2CppScheduleOne.UI;
 using Il2CppScheduleOne.UI.Phone.Delivery;
 using Il2CppScheduleOne.UI.Phone.ProductManagerApp;
 using Il2CppScheduleOne.UI.Shop;
@@ -42,6 +44,8 @@ namespace BlueSkyMod
     public partial class Main
     {
         private const string LobbyConfigKey = "blueskymod_cfg";
+        private const string LobbyVersionKey = "blueskymod_ver";
+        private const int VersionWarnPolls = 8; // ~12 s, so a player who just joined has time to report
 
         // Pricing & Economy preferences
         private static MelonPreferences_Entry<float> _prefBlueSkyBasePrice;
@@ -66,14 +70,19 @@ namespace BlueSkyMod
         private static BlueSkyConfigValues _localConfig = BlueSkyConfigValues.Defaults;
         private static BlueSkyConfigValues? _hostSyncedConfig;
         private static bool _joiningAsClient;
-        private static float _lastAppliedBlueSkyMarketValue = BlueSkyConfigValues.DefaultBlueSkyBasePrice;
+        // Settings the loaded save's asking prices were last matched to (restored from the save folder on load).
+        private static BlueSkyConfigValues _askingPriceConfig = BlueSkyConfigValues.Defaults;
+        private static bool _savedPricesLoaded; // earlier than LoadManager.IsGameLoaded, which waits for the loading screen
         private static bool _localPlayerHighOnBlueSky;
         private static bool _suppressConfigCallbacks;
 
         private static object _lobbySyncToken;
+        private static ulong _syncedLobbyId;
         private static object _networkSyncDebounceToken;
         private static string _lastPublishedLobbyPayload;
         private static string _lastReceivedLobbyPayload;
+        private static readonly System.Collections.Generic.Dictionary<ulong, int> _versionMismatchPolls =
+            new System.Collections.Generic.Dictionary<ulong, int>();
         private static readonly WaitForSecondsRealtime _lobbyPollWait = new WaitForSecondsRealtime(1.5f);
         private static readonly WaitForSecondsRealtime _networkSyncDebounceWait = new WaitForSecondsRealtime(0.25f);
         private static readonly System.Collections.Generic.Dictionary<string, float> _pendingListingPrices =
@@ -131,7 +140,7 @@ namespace BlueSkyMod
             _prefLabOvenYield = CreateConfigEntry(
                 "LabOvenYield", BlueSkyConfigValues.DefaultLabOvenYield,
                 "Lab Oven Yield",
-                "Number of Blue Sky Meth crystals produced per Lab Oven batch.",
+                "Number of Blue Sky Meth crystals produced per Lab Oven batch (max 20: one full output slot).",
                 BlueSkyConfigValues.MinLabOvenYield, BlueSkyConfigValues.MaxLabOvenYield);
 
             _prefCookTimeMinutes = CreateConfigEntry(
@@ -224,7 +233,8 @@ namespace BlueSkyMod
                 PlayerFovBoost          = _prefPlayerFovBoost?.Value          ?? BlueSkyConfigValues.DefaultPlayerFovBoost,
                 PlayerCameraShake       = _prefPlayerCameraShake?.Value       ?? BlueSkyConfigValues.DefaultPlayerCameraShake,
                 PlayerVisualIntensity   = _prefPlayerVisualIntensity?.Value   ?? BlueSkyConfigValues.DefaultPlayerVisualIntensity,
-                NpcSpeedMultiplier      = _prefNpcSpeedMultiplier?.Value      ?? BlueSkyConfigValues.DefaultNpcSpeedMultiplier
+                NpcSpeedMultiplier      = _prefNpcSpeedMultiplier?.Value      ?? BlueSkyConfigValues.DefaultNpcSpeedMultiplier,
+                InstantUnlock           = IsInstantUnlockBuild
             }.Clamped();
         }
 
@@ -282,7 +292,7 @@ namespace BlueSkyMod
 
             RefreshLocalConfigFromPreferences();
             ApplyActiveConfigLive(allowListingPriceUpdate: true, immediateNetworkBroadcast: true);
-            PublishConfigToLobbyIfHost();
+            SyncLobbyConfig();
             UpdateModManagerPlusStatus();
             MmpNotify("Ok", "Blue Sky balance settings reset to defaults.", "Blue-Sky-Einstellungen auf Standardwerte zurückgesetzt.");
         }
@@ -295,8 +305,9 @@ namespace BlueSkyMod
                 if (NetworkSingleton<ProductManager>.InstanceExists)
                 {
                     var pm = NetworkSingleton<ProductManager>.Instance;
-                    if (pm != null && pm.IsClientInitialized && !pm.IsServerInitialized)
-                        return true;
+                    // Running our own server always means host/SP, even while sitting in a friend's lobby.
+                    if (pm != null && pm.IsServerInitialized) return false;
+                    if (pm != null && pm.IsClientInitialized) return true;
                 }
 
                 if (PersistentSingleton<Lobby>.InstanceExists)
@@ -334,11 +345,9 @@ namespace BlueSkyMod
                 // 2. Blue Sky Meth product & derived mixes
                 if (BlueSky != null)
                 {
-                    float prevMarket = _lastAppliedBlueSkyMarketValue;
                     BlueSky.BasePrice         = newBlueSkyMarket;
                     BlueSky.MarketValue       = newBlueSkyMarket;
                     BlueSky.BaseAddictiveness = cfg.BlueSkyAddictiveness;
-                    _lastAppliedBlueSkyMarketValue = newBlueSkyMarket;
 
                     if (NetworkSingleton<ProductManager>.InstanceExists)
                     {
@@ -346,25 +355,16 @@ namespace BlueSkyMod
                         if (pm != null)
                         {
                             var prices = pm._productPrices;
-                            bool canSyncPrices = allowListingPriceUpdate && IsHostOrSinglePlayer() && prices != null;
+                            bool canSyncPrices = allowListingPriceUpdate && IsHostOrSinglePlayer() && prices != null
+                                && _savedPricesLoaded;
+                            var prevCfg = _askingPriceConfig;
 
                             // Keep Blue Sky asking price synced with MarketValue if the player hasn't
                             // set a separate manual price in the Products App (Host / SP only).
                             if (canSyncPrices)
                             {
-                                if (!prices.ContainsKey(BlueSky))
-                                {
-                                    prices.Add(BlueSky, newBlueSkyMarket);
-                                }
-                                else if (Mathf.Abs(prices[BlueSky] - prevMarket) < 0.5f &&
-                                         Mathf.Abs(prices[BlueSky] - newBlueSkyMarket) >= 0.5f)
-                                {
-                                    prices[BlueSky] = newBlueSkyMarket;
-                                    if (immediateNetworkBroadcast)
-                                        pm.SendPrice(BlueSky.ID, newBlueSkyMarket);
-                                    else
-                                        _pendingListingPrices[BlueSky.ID] = newBlueSkyMarket;
-                                }
+                                AddToProductLists(pm, BlueSky);
+                                SyncAskingPrice(pm, BlueSky, prevCfg.EffectiveBlueSkyPrice, newBlueSkyMarket, immediateNetworkBroadcast);
                             }
 
                             // Recalculate MarketValue on all custom mixes carrying the '99.1% Pure' effect.
@@ -375,24 +375,27 @@ namespace BlueSkyMod
                                 {
                                     var prod = allProducts[i];
                                     if (prod == null || prod == BlueSky || !HasBlueSkyEffectOnProduct(prod)) continue;
-                                    float prevMixMarket = prod.MarketValue;
+
+                                    // The purity bonus is part of a mix's value, so its old value needs the old bonus.
+                                    float prevMixMarket = 0f;
+                                    if (canSyncPrices && _blueSkyEffect != null)
+                                    {
+                                        _blueSkyEffect.AddBaseValueMultiple = prevCfg.PurityValueBonus;
+                                        prevMixMarket = ProductManager.CalculateProductValue(prod, prevCfg.EffectiveMixBasePrice);
+                                        _blueSkyEffect.AddBaseValueMultiple = cfg.PurityValueBonus;
+                                    }
+
                                     prod.BasePrice         = newMixBase;
                                     prod.BaseAddictiveness = cfg.BlueSkyAddictiveness;
                                     float updatedMixMarket = ProductManager.CalculateProductValue(prod, newMixBase);
                                     prod.MarketValue       = updatedMixMarket;
 
-                                    if (canSyncPrices && prices.ContainsKey(prod) &&
-                                        Mathf.Abs(prices[prod] - prevMixMarket) < 0.5f &&
-                                        Mathf.Abs(prices[prod] - updatedMixMarket) >= 0.5f)
-                                    {
-                                        prices[prod] = updatedMixMarket;
-                                        if (immediateNetworkBroadcast)
-                                            pm.SendPrice(prod.ID, updatedMixMarket);
-                                        else
-                                            _pendingListingPrices[prod.ID] = updatedMixMarket;
-                                    }
+                                    if (canSyncPrices)
+                                        SyncAskingPrice(pm, prod, prevMixMarket, updatedMixMarket, immediateNetworkBroadcast);
                                 }
                             }
+
+                            if (canSyncPrices) _askingPriceConfig = cfg;
                         }
                     }
 
@@ -404,6 +407,7 @@ namespace BlueSkyMod
                 {
                     PristinePseudo.BasePurchasePrice = cfg.PureEphedrinePrice;
                     PristinePseudo.StackLimit        = cfg.PureEphedrineStackLimit;
+                    ApplyPureEphedrineRankGate(cfg.InstantUnlock);
                     RefreshShopPriceLabelsLive(cfg.PureEphedrinePrice);
                 }
 
@@ -435,6 +439,55 @@ namespace BlueSkyMod
             catch (Exception ex)
             {
                 LogWarnOnce("config-apply-live", $"Applying live Blue Sky config failed: {ex.Message}");
+            }
+        }
+
+        private static void SyncAskingPrice(ProductManager pm, ProductDefinition prod, float oldMarket, float newMarket, bool broadcastNow)
+        {
+            var prices = pm._productPrices;
+            if (!prices.ContainsKey(prod) ||
+                !BlueSkyConfigValues.FollowsMarket(prices[prod], oldMarket, newMarket, out float asking))
+                return;
+
+            prices[prod] = asking;
+            if (broadcastNow)
+                pm.SendPrice(prod.ID, asking);
+            else
+                _pendingListingPrices[prod.ID] = asking;
+        }
+
+        // Saves without the file (new, or last saved by an older mod version) are treated as matched to the defaults.
+        private static void ReadAskingPriceConfig(string saveFolder)
+        {
+            _askingPriceConfig = BlueSkyConfigValues.Defaults;
+            if (string.IsNullOrEmpty(saveFolder)) return;
+            string path = Path.Combine(saveFolder, BlueSkySaveCleaner.SavedSettingsFileName);
+            try
+            {
+                if (File.Exists(path) && BlueSkyConfigValues.TryParse(File.ReadAllText(path), out var saved))
+                    _askingPriceConfig = saved;
+            }
+            catch (Exception ex)
+            {
+                LogWarn($"Could not read '{path}': {ex.Message}");
+            }
+        }
+
+        // The game deletes unknown files from the save folder while saving, so this runs after every save.
+        private static void OnGameSaved()
+        {
+            if (_suppressInjectionThisLoad || !IsHostOrSinglePlayer()) return;
+            try
+            {
+                var lm = Singleton<LoadManager>.Instance;
+                string folder = lm?.ActiveSaveInfo?.SavePath;
+                if (string.IsNullOrEmpty(folder)) folder = lm?.LoadedGameFolderPath;
+                if (string.IsNullOrEmpty(folder) || IsProtectedGamePath(folder) || !Directory.Exists(folder)) return;
+                File.WriteAllText(Path.Combine(folder, BlueSkySaveCleaner.SavedSettingsFileName), _askingPriceConfig.Serialize());
+            }
+            catch (Exception ex)
+            {
+                LogWarnOnce("save-settings", $"Could not store Blue Sky settings with the save: {ex.Message}");
             }
         }
 
@@ -531,44 +584,21 @@ namespace BlueSkyMod
         // Native Steam Lobby Multiplayer Config Sync (Zero External Dependencies)
         // =====================================================================
 
-        // Note: __instance + Pointer identity check prevents IL2CPP folded-code misfires
-        // (e.g. Lobby.CreateLobbySuccess sharing native code with PoolManager) even without Polyfill.
-        public static class Lobby_CreateLobbySuccess_Patch
+        // The game never assigns Lobby.LobbyID (always 0), so read the ID from the Steam service itself.
+        private static ulong GetSteamLobbyId(out bool isHost)
         {
-            public static void Postfix(Lobby __instance)
-            {
-                if (__instance == null || !PersistentSingleton<Lobby>.InstanceExists) return;
-                try
-                {
-                    var lobby = PersistentSingleton<Lobby>.Instance;
-                    if (lobby == null || __instance.Pointer != lobby.Pointer) return;
-
-                    _joiningAsClient = false;
-                    _hostSyncedConfig = null;
-                    PublishConfigToLobbyIfHost(force: true);
-                    UpdateModManagerPlusStatus();
-                }
-                catch { }
-            }
+            isHost = false;
+            if (!PersistentSingleton<Lobby>.InstanceExists) return 0;
+            var lobby = PersistentSingleton<Lobby>.Instance;
+            if (lobby == null || !lobby.IsInLobby) return 0;
+            isHost = lobby.IsHost;
+            var steam = lobby._lobbyService?.TryCast<SteamLobbyService>();
+            return steam != null ? steam._lobbyID : 0;
         }
 
-        public static class Lobby_LeaveLobby_Patch
-        {
-            public static void Postfix(Lobby __instance)
-            {
-                if (__instance == null || !PersistentSingleton<Lobby>.InstanceExists) return;
-                try
-                {
-                    var lobby = PersistentSingleton<Lobby>.Instance;
-                    if (lobby == null || __instance.Pointer != lobby.Pointer) return;
-
-                    _joiningAsClient = false;
-                    StopLobbyConfigSync();
-                    UpdateModManagerPlusStatus();
-                }
-                catch { }
-            }
-        }
+        // Clients must not buy Pure Ephedrine until the host proves it runs this mod and sends its price.
+        private static bool AwaitingHostConfig =>
+            !_hostSyncedConfig.HasValue && IsMultiplayerClient() && GetSteamLobbyId(out _) != 0;
 
         private static void ScheduleDebouncedNetworkSync()
         {
@@ -619,134 +649,156 @@ namespace BlueSkyMod
                 _pendingListingPrices.Clear();
             }
 
-            PublishConfigToLobbyIfHost();
+            SyncLobbyConfig();
         }
 
-        private static void StartLobbyConfigSync()
+        // Runs for the whole session so lobbies created, joined or left at any point are picked up.
+        private static IEnumerator LobbyConfigSyncRoutine()
         {
-            StopLobbyConfigSync();
+            while (true)
+            {
+                SyncLobbyConfig();
+                yield return _lobbyPollWait;
+            }
+        }
 
+        // Host publishes, clients pull. Steam only lets the lobby owner write lobby data,
+        // so clients cannot change the shared values.
+        private static void SyncLobbyConfig()
+        {
             try
             {
-                if (!PersistentSingleton<Lobby>.InstanceExists) return;
-                var lobby = PersistentSingleton<Lobby>.Instance;
-                if (lobby == null || !lobby.IsInLobby || lobby.LobbyID == 0) return;
+                ulong lobbyId = GetSteamLobbyId(out bool isHost);
+                if (lobbyId != _syncedLobbyId)
+                {
+                    _syncedLobbyId = lobbyId;
+                    _lastPublishedLobbyPayload = null;
+                    _lastReceivedLobbyPayload  = null;
+                    _versionMismatchPolls.Clear();
+                    UpdateModManagerPlusStatus();
+                }
+                if (lobbyId == 0) return;
 
-                if (lobby.IsHost)
-                {
-                    _hostSyncedConfig = null;
-                    PublishConfigToLobbyIfHost(force: true);
-                }
-                else
-                {
-                    PullHostConfigFromLobby();
-                    _lobbySyncToken = MelonCoroutines.Start(ClientLobbyConfigPollRoutine());
-                }
+                if (!isHost)
+                    PullHostConfigFromLobby(lobbyId);
+                else if (!IsMultiplayerClient()) // lobby ownership can pass to a client while the host is leaving
+                    PublishConfigToLobby(lobbyId);
+
+                SyncPlayerVersions(lobbyId, isHost);
             }
             catch (Exception ex)
             {
-                LogWarnOnce("lobby-sync-start", $"Starting Steam Lobby config sync failed: {ex.Message}");
+                LogWarnOnce("lobby-sync", $"Steam Lobby config sync failed: {ex.Message}");
             }
         }
 
-        private static void StopLobbyConfigSync()
+        // Every player reports their mod version; the host is told about players without the same one.
+        private static void SyncPlayerVersions(ulong lobbyId, bool isHost)
         {
-            if (_lobbySyncToken != null)
+            var lobby = new CSteamID(lobbyId);
+            var self = SteamUser.GetSteamID();
+            if (SteamMatchmaking.GetLobbyMemberData(lobby, self, LobbyVersionKey) != ModVersion)
+                SteamMatchmaking.SetLobbyMemberData(lobby, LobbyVersionKey, ModVersion);
+
+            if (!isHost || _suppressInjectionThisLoad || IsMultiplayerClient() ||
+                Singleton<LoadManager>.Instance?.IsGameLoaded != true)
+                return;
+
+            int members = SteamMatchmaking.GetNumLobbyMembers(lobby);
+            for (int i = 0; i < members; i++)
             {
-                MelonCoroutines.Stop(_lobbySyncToken);
-                _lobbySyncToken = null;
+                var member = SteamMatchmaking.GetLobbyMemberByIndex(lobby, i);
+                if (member.m_SteamID == self.m_SteamID) continue;
+                CheckPlayerVersion(member.m_SteamID,
+                    SteamMatchmaking.GetLobbyMemberData(lobby, member, LobbyVersionKey),
+                    SteamFriends.GetFriendPersonaName(member));
             }
+        }
+
+        private static void CheckPlayerVersion(ulong playerId, string version, string playerName)
+        {
+            if (version == ModVersion)
+            {
+                _versionMismatchPolls.Remove(playerId);
+                return;
+            }
+
+            _versionMismatchPolls.TryGetValue(playerId, out int polls);
+            _versionMismatchPolls[playerId] = ++polls;
+            if (polls != VersionWarnPolls) return; // warn once per player and lobby
+
+            LogWarn($"{playerName} has {(string.IsNullOrEmpty(version) ? "no Blue Sky Mod (or v1.9.6 or older)" : $"Blue Sky Mod v{version}")} — every player needs v{ModVersion}, otherwise Blue Sky items are missing or look wrong for them.");
+            ShowInGameNotice(string.Format(_activeStrings.MissingModTemplate, playerName, ModVersion));
+        }
+
+        // Uses the hint box because the game's small notifications cut off after ~20 characters.
+        private static void ShowInGameNotice(string text)
+        {
+            try
+            {
+                if (Singleton<HintDisplay>.InstanceExists)
+                    Singleton<HintDisplay>.Instance.ShowHint(text, 12f);
+            }
+            catch (Exception ex)
+            {
+                LogWarnOnce("in-game-notice", $"Could not show an in-game notice: {ex.Message}");
+            }
+        }
+
+        private static void CancelPendingNetworkSync()
+        {
             if (_networkSyncDebounceToken != null)
             {
                 MelonCoroutines.Stop(_networkSyncDebounceToken);
                 _networkSyncDebounceToken = null;
             }
             _pendingListingPrices.Clear();
-            _lastPublishedLobbyPayload = null;
-            _lastReceivedLobbyPayload  = null;
-            if (_hostSyncedConfig.HasValue)
-            {
-                _hostSyncedConfig = null;
-                ApplyActiveConfigLive(allowListingPriceUpdate: false);
-            }
         }
 
-        private static void PublishConfigToLobbyIfHost(bool force = false)
+        private static void ClearHostConfig()
         {
-            try
-            {
-                if (!PersistentSingleton<Lobby>.InstanceExists) return;
-                var lobby = PersistentSingleton<Lobby>.Instance;
-                if (lobby == null || !lobby.IsInLobby || !lobby.IsHost || lobby.LobbyID == 0) return;
-
-                string payload = _localConfig.Serialize();
-                if (!force && string.Equals(payload, _lastPublishedLobbyPayload, StringComparison.Ordinal))
-                    return;
-
-                var steamId = new CSteamID(lobby.LobbyID);
-                if (SteamMatchmaking.SetLobbyData(steamId, LobbyConfigKey, payload))
-                    _lastPublishedLobbyPayload = payload;
-            }
-            catch (Exception ex)
-            {
-                LogWarnOnce("lobby-sync-publish", $"Publishing Blue Sky config to Steam Lobby failed: {ex.Message}");
-            }
+            _lastReceivedLobbyPayload = null;
+            if (!_hostSyncedConfig.HasValue) return;
+            _hostSyncedConfig = null;
+            ApplyActiveConfigLive(allowListingPriceUpdate: false);
         }
 
-        private static void PullHostConfigFromLobby()
+        private static void PublishConfigToLobby(ulong lobbyId)
         {
-            try
-            {
-                if (!PersistentSingleton<Lobby>.InstanceExists) return;
-                var lobby = PersistentSingleton<Lobby>.Instance;
-                if (lobby == null || !lobby.IsInLobby || lobby.IsHost || lobby.LobbyID == 0) return;
+            // An empty payload tells clients the mod is inactive on this host (uninstall mode).
+            string payload = _suppressInjectionThisLoad ? string.Empty : _localConfig.Serialize();
+            if (string.Equals(payload, _lastPublishedLobbyPayload, StringComparison.Ordinal)) return;
 
-                string payload = SteamMatchmaking.GetLobbyData(new CSteamID(lobby.LobbyID), LobbyConfigKey);
-                if (string.IsNullOrEmpty(payload) ||
-                    string.Equals(payload, _lastReceivedLobbyPayload, StringComparison.Ordinal))
-                    return;
-
-                if (!BlueSkyConfigValues.TryParse(payload, out var parsed))
-                {
-                    LogWarnOnce("lobby-sync-parse", "Ignored malformed Blue Sky config payload from Steam Lobby.");
-                    return;
-                }
-
-                _lastReceivedLobbyPayload = payload;
-                bool firstSync = !_hostSyncedConfig.HasValue;
-                _hostSyncedConfig = parsed;
-                ApplyActiveConfigLive(allowListingPriceUpdate: false);
-                UpdateModManagerPlusStatus();
-
-                LogMsg(firstSync
-                    ? "Synced Blue Sky Mod gameplay config from multiplayer Host."
-                    : "Updated Blue Sky Mod gameplay config live from multiplayer Host.");
-            }
-            catch (Exception ex)
-            {
-                LogWarnOnce("lobby-sync-pull", $"Reading Blue Sky config from Steam Lobby failed: {ex.Message}");
-            }
+            if (!SteamMatchmaking.SetLobbyData(new CSteamID(lobbyId), LobbyConfigKey, payload)) return;
+            _lastPublishedLobbyPayload = payload;
+            LogMsg("Published Blue Sky Mod gameplay config to co-op lobby.");
+            UpdateModManagerPlusStatus();
         }
 
-        private static IEnumerator ClientLobbyConfigPollRoutine()
+        private static void PullHostConfigFromLobby(ulong lobbyId)
         {
-            try
-            {
-                while (true)
-                {
-                    yield return _lobbyPollWait;
+            string payload = SteamMatchmaking.GetLobbyData(new CSteamID(lobbyId), LobbyConfigKey);
+            if (string.IsNullOrEmpty(payload) ||
+                string.Equals(payload, _lastReceivedLobbyPayload, StringComparison.Ordinal))
+                return;
 
-                    if (!PersistentSingleton<Lobby>.InstanceExists) break;
-                    var lobby = PersistentSingleton<Lobby>.Instance;
-                    if (lobby == null || !lobby.IsInLobby || lobby.IsHost) break;
-
-                    PullHostConfigFromLobby();
-                }
-            }
-            finally
+            if (!BlueSkyConfigValues.TryParse(payload, out var parsed))
             {
-                _lobbySyncToken = null;
+                LogWarnOnce("lobby-sync-parse", "Host runs an incompatible Blue Sky Mod version — install the same version on every player.");
+                return;
             }
+
+            _lastReceivedLobbyPayload = payload;
+            bool firstSync = !_hostSyncedConfig.HasValue;
+            _hostSyncedConfig = parsed;
+            ApplyActiveConfigLive(allowListingPriceUpdate: false);
+            if (firstSync && _postLoadToken == null && Singleton<LoadManager>.Instance?.IsGameLoaded == true)
+                StartShopInjection();
+            UpdateModManagerPlusStatus();
+
+            LogMsg(firstSync
+                ? "Synced Blue Sky Mod gameplay config from multiplayer Host."
+                : "Updated Blue Sky Mod gameplay config live from multiplayer Host.");
         }
 
         private static string GetMmpConfigSyncStatusText()
@@ -763,7 +815,7 @@ namespace BlueSkyMod
                     {
                         if (lobby.IsHost)
                             return string.IsNullOrEmpty(_lastPublishedLobbyPayload) ? "Host (Local)" : "Host (Synced to Lobby)";
-                        return _hostSyncedConfig.HasValue ? "Client (Synced from Host)" : "Client (Host Defaults, Locked)";
+                        return _hostSyncedConfig.HasValue ? "Client (Synced from Host)" : "Client (Waiting for Host, Locked)";
                     }
                 }
                 return IsMultiplayerClient() ? "Client (Host Defaults, Locked)" : "Singleplayer (Local)";

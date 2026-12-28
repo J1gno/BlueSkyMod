@@ -87,7 +87,17 @@ namespace BlueSkyMod
                     string savePath = __0?.SavePath;
                     string normPath = NormalizeSavePath(savePath);
 
-                    if (!string.IsNullOrEmpty(normPath) && _cleanedSavePaths.Contains(normPath))
+                    ReadAskingPriceConfig(savePath);
+
+                    if (!string.IsNullOrEmpty(normPath) && _cleanedSaves.TryGetValue(normPath, out string cleanedIdentity) &&
+                        !BlueSkySaveCleaner.IsStillCleaned(savePath, cleanedIdentity))
+                    {
+                        _cleanedSaves.Remove(normPath);
+                        LogMsg("This save slot holds a new save or Blue Sky data again (e.g. a restored backup) — Blue Sky Mod is active for it.");
+                    }
+
+                    _uninstallSkippedFiles = 0;
+                    if (!string.IsNullOrEmpty(normPath) && _cleanedSaves.ContainsKey(normPath))
                     {
                         _suppressInjectionThisLoad = true;
                         RemoveCustomItemsFromRuntimeRegistries();
@@ -115,13 +125,14 @@ namespace BlueSkyMod
 
                     var stats = BlueSkySaveCleaner.ScrubSaveFolder(savePath, LogWarn);
 
-                    _cleanedSavePaths.Add(normPath);
+                    _cleanedSaves[normPath] = BlueSkySaveCleaner.GetSaveIdentity(savePath);
+                    _uninstallSkippedFiles = stats.FilesSkipped;
                     _suppressInjectionThisLoad = true;
                     RemoveCustomItemsFromRuntimeRegistries();
                     _prefUninstallOnNextLoad.Value = false;
                     _prefsCategory?.SaveToFile(false);
 
-                    LogMsg($"Blue Sky Mod Uninstall Mode complete! Backup: '{backupPath}'. {stats.FormatSummary()}");
+                    LogMsg($"Blue Sky Mod Uninstall Mode {(stats.FilesSkipped > 0 ? "finished with skipped files" : "complete")}! Backup: '{backupPath}'. {stats.FormatSummary()}");
                     LogMsg($"Loading save without Blue Sky Mod. Verify everything looks clean, exit the game, and remove {ModFileName}.");
                 }
                 catch (Exception ex)
@@ -129,6 +140,7 @@ namespace BlueSkyMod
                     if (backupCreated)
                     {
                         _suppressInjectionThisLoad = true;
+                        _uninstallSkippedFiles = Math.Max(1, _uninstallSkippedFiles); // cleanup did not finish: do not tell the player to remove the mod
                         RemoveCustomItemsFromRuntimeRegistries();
                         LogError($"UninstallOnNextLoad failed after creating backup '{backupPath}' (injection suppressed for safety — restore from backup if needed): {ex}");
                     }
@@ -329,14 +341,23 @@ namespace BlueSkyMod
 
                 CancelRoutines();
                 _suppressInjectionThisLoad = true;
-                _cleanedSavePaths.Add(NormalizeSavePath(saveFolder));
+                _cleanedSaves[NormalizeSavePath(saveFolder)] = BlueSkySaveCleaner.GetSaveIdentity(saveFolder);
+                _uninstallSkippedFiles = stats.FilesSkipped;
                 ClearLocalPlayerBlueSkyEffects();
                 RemoveCustomItemsFromRuntimeRegistries();
 
-                LogBoth($"Blue Sky uninstall complete! {stats.FormatSummary()}");
+                LogBoth($"Blue Sky uninstall {(stats.FilesSkipped > 0 ? "finished with skipped files" : "complete")}! {stats.FormatSummary()}");
                 LogBoth($"Backup saved to: {backupPath}");
-                LogBoth($"Returning to Main Menu without re-saving. Close the game and delete {ModFileName} (on host and all clients).");
-                MmpNotify("Ok", "Save backed up & cleaned. Returning to Main Menu.", "Spielstand gesichert & bereinigt. Zurück zum Hauptmenü.");
+                if (stats.FilesSkipped > 0)
+                {
+                    LogBoth($"Returning to Main Menu without re-saving. Keep {ModFileName} until the skipped files are fixed: they may still hold Blue Sky data.");
+                    MmpNotify("Warn", $"{stats.FilesSkipped} save file(s) could not be cleaned. Keep the mod and check the log.", $"{stats.FilesSkipped} Datei(en) konnten nicht bereinigt werden. Mod behalten und Log prüfen.");
+                }
+                else
+                {
+                    LogBoth($"Returning to Main Menu without re-saving. Close the game and delete {ModFileName} (on host and all clients).");
+                    MmpNotify("Ok", "Save backed up & cleaned. Returning to Main Menu.", "Spielstand gesichert & bereinigt. Zurück zum Hauptmenü.");
+                }
 
                 yield return new WaitForSecondsRealtime(0.5f);
 
@@ -358,6 +379,10 @@ namespace BlueSkyMod
             catch { return false; }
         }
 
+        private static string GetUninstallPopupBody() => _uninstallSkippedFiles > 0
+            ? string.Format(_activeStrings.UninstallSkippedBodyTemplate, _uninstallSkippedFiles)
+            : string.Format(_activeStrings.UninstallPopupBodyTemplate, ModFileName);
+
         private static void TryExitToMenuWithPopup()
         {
             var lm = Singleton<LoadManager>.Instance;
@@ -366,8 +391,8 @@ namespace BlueSkyMod
             try
             {
                 RefreshActiveLocale();
-                _pendingMenuPopupTitle = _activeStrings.UninstallPopupTitle;
-                _pendingMenuPopupBody  = string.Format(_activeStrings.UninstallPopupBodyTemplate, ModFileName);
+                _pendingMenuPopupTitle = _uninstallSkippedFiles > 0 ? "Blue Sky Mod" : _activeStrings.UninstallPopupTitle;
+                _pendingMenuPopupBody  = GetUninstallPopupBody();
                 lm.ExitToMenu(false);
             }
             catch (Exception ex)

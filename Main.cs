@@ -52,20 +52,22 @@ using S1Npc = Il2CppScheduleOne.NPCs.NPC;
 [assembly: System.Reflection.AssemblyMetadata("MMP.Categories", "BlueSkyMod")]
 [assembly: System.Reflection.AssemblyMetadata("MMP.Description", "Adds Heavenly Pure Ephedrine, Liquid Meth (Blue), Blue Sky Meth, the exclusive 99.1% Pure effect, 8-language localization, co-op held visuals, and a safe mid-save uninstaller.")]
 [assembly: System.Reflection.AssemblyMetadata("MMP.DescriptionDe", "Fügt himmlisches Reines Ephedrin, Flüssiges Meth (Blau), Blue Sky Meth, den exklusiven 99,1%-Rein-Effekt, 8 Sprachen, Koop-Visuals und einen sicheren Mid-Save-Uninstaller hinzu.")]
-[assembly: System.Reflection.AssemblyMetadata("MMP.Changelog", "v1.9.6: Faster save loading via native NPC/Property registries, direct packaged icon rendering (skips wasted 3D pass), tighter 0.25s shop sync, and deduplicated load passes — zero extra disk files.")]
+[assembly: System.Reflection.AssemblyMetadata("MMP.Changelog", "v1.9.7: Schedule I 0.4.9 support. Fixed co-op sync: host settings now actually reach every player, only the host can change them, and the host's Standard/Instant Unlock variant applies to all. Fixed asking prices, Lab Oven yields above 20 and uninstall leftovers. All players need v1.9.7.")]
 
 namespace BlueSkyMod
 {
     public partial class Main : MelonMod
     {
         // Bump ModVersion when publishing a new release.
-        public const string ModVersion = "1.9.6";
+        public const string ModVersion = "1.9.7";
         // Build variant is controlled by the `INSTANT_UNLOCK` define in BlueSkyMod_InstantUnlock.csproj.
 #if INSTANT_UNLOCK
         private const string BuildVariant = "InstantUnlock";
+        private const bool IsInstantUnlockBuild = true;
         private const string ModFileName = "BlueSkyMod_InstantUnlock.dll";
 #else
         private const string BuildVariant = "Standard";
+        private const bool IsInstantUnlockBuild = false;
         private const string ModFileName = "BlueSkyMod.dll";
 #endif
 
@@ -78,8 +80,10 @@ namespace BlueSkyMod
         private static bool _blockGameSavesForUninstall;
         private static bool _uninstallRunning;
         private static object _uninstallToken;
-        private static readonly System.Collections.Generic.HashSet<string> _cleanedSavePaths =
-            new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Cleaned save folder -> identity of the save that was cleaned there.
+        private static readonly System.Collections.Generic.Dictionary<string, string> _cleanedSaves =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static int _uninstallSkippedFiles;
 
         public static Main Instance { get; private set; }
 
@@ -198,10 +202,6 @@ namespace BlueSkyMod
             TryPatch(typeof(LoadManager), "JoinGame", new[] { typeof(string) }, new HarmonyMethod(typeof(LoadManager_JoinGame_Patch), "Prefix"), null);
             TryPatch(typeof(SaveManager), "Save", new[] { typeof(string) }, new HarmonyMethod(typeof(SaveManager_Save_Patch), "Prefix"), null);
 
-            // Native Steam Lobby hooks so mid-session co-op invites immediately publish/clear synced config.
-            TryPatch(typeof(Il2CppScheduleOne.Networking.Lobby), "CreateLobbySuccess", Type.EmptyTypes, null, new HarmonyMethod(typeof(Lobby_CreateLobbySuccess_Patch), "Postfix"));
-            TryPatch(typeof(Il2CppScheduleOne.Networking.Lobby), "LeaveLobby", Type.EmptyTypes, null, new HarmonyMethod(typeof(Lobby_LeaveLobby_Patch), "Postfix"));
-
             // Custom '99.1% Pure' player & NPC consumption effects.
             TryPatch(typeof(ProductItemInstance), "ApplyEffectsToPlayer", new[] { typeof(Player) }, null, new HarmonyMethod(typeof(Player_ApplyEffects_Patch), "Postfix"));
             TryPatch(typeof(ProductItemInstance), "ClearEffectsFromPlayer", new[] { typeof(Player) }, null, new HarmonyMethod(typeof(Player_ClearEffects_Patch), "Postfix"));
@@ -215,6 +215,7 @@ namespace BlueSkyMod
             // S1API fires both OnPreLoad and OnLoadComplete for Singleplayer, Host, and Multiplayer Clients.
             GameLifecycle.OnPreLoad      += OnPreLoad;
             GameLifecycle.OnLoadComplete += OnLoadComplete;
+            GameLifecycle.OnSaveComplete += OnGameSaved;
 
             RegisterModManagerPlus();
 
@@ -225,6 +226,7 @@ namespace BlueSkyMod
         {
             RegisterModManagerPlus();
             UpdateModManagerPlusStatus();
+            _lobbySyncToken = MelonCoroutines.Start(LobbyConfigSyncRoutine());
         }
 
         public override void OnDeinitializeMelon()
@@ -232,8 +234,10 @@ namespace BlueSkyMod
             _suppressConfigCallbacks = true;
             GameLifecycle.OnPreLoad      -= OnPreLoad;
             GameLifecycle.OnLoadComplete -= OnLoadComplete;
+            GameLifecycle.OnSaveComplete -= OnGameSaved;
             UnregisterModManagerPlus();
             CancelRoutines();
+            if (_lobbySyncToken != null) { MelonCoroutines.Stop(_lobbySyncToken); _lobbySyncToken = null; }
             if (_uninstallToken != null) { MelonCoroutines.Stop(_uninstallToken); _uninstallToken = null; }
             _uninstallRunning = false;
             _blockGameSavesForUninstall = false;
@@ -257,7 +261,7 @@ namespace BlueSkyMod
         {
             if (_postLoadToken != null) { MelonCoroutines.Stop(_postLoadToken); _postLoadToken = null; }
             if (_shopToken     != null) { MelonCoroutines.Stop(_shopToken);     _shopToken     = null; }
-            StopLobbyConfigSync();
+            CancelPendingNetworkSync();
         }
 
         // Clears per-session runtime caches when returning to Menu or starting a new save/MP join.
@@ -268,6 +272,7 @@ namespace BlueSkyMod
             ClearLocalPlayerBlueSkyEffects();
             _definitionsReady                = false;
             _joiningAsClient                 = false;
+            _savedPricesLoaded               = false;
             _mmpShopsReady                   = false;
             _mmpStationReady                 = false;
             _iconsInjectedForManagerId       = 0;
@@ -281,6 +286,7 @@ namespace BlueSkyMod
             _pendingAvatarEquips.Clear();
             _warnedKeys.Clear();
             RemovePristinePseudoFromSupplierDatas(scanSceneSuppliers: false);
+            ClearHostConfig();
         }
 
         private static void CacheReflectionMetadata()
@@ -328,8 +334,10 @@ namespace BlueSkyMod
             {
                 // Pull host config early for joining co-op clients so items/mixes created during
                 // load immediately use the Host's exact balance values.
-                PullHostConfigFromLobby();
+                SyncLobbyConfig();
                 EnsureCoreDefinitionsCreated(true);
+                // Definitions outlive a save, so replace values left over from the previous session.
+                ApplyActiveConfigLive(allowListingPriceUpdate: false);
             }
             catch (Exception ex)
             {
@@ -346,9 +354,19 @@ namespace BlueSkyMod
             {
                 RemoveCustomItemsFromRuntimeRegistries();
                 LogMsg($"Uninstall mode active — save loaded without Blue Sky Mod. Verify your save, exit the game, and remove {ModFileName}.");
+                // Skipped files: first line says so. Otherwise the second line says to close the game and remove the mod.
+                _postLoadToken = MelonCoroutines.Start(ShowUninstallNoticeRoutine(GetUninstallPopupBody().Split('\n')[_uninstallSkippedFiles > 0 ? 0 : 1]));
                 return;
             }
             _postLoadToken = MelonCoroutines.Start(PostLoadInjectionRoutine());
+        }
+
+        private static IEnumerator ShowUninstallNoticeRoutine(string text)
+        {
+            while (Singleton<LoadManager>.Instance?.IsGameLoaded != true) // loading screen still covers it
+                yield return null;
+            ShowInGameNotice(text);
+            _postLoadToken = null;
         }
 
         private IEnumerator PostLoadInjectionRoutine()
@@ -370,7 +388,7 @@ namespace BlueSkyMod
                 }
 
                 RefreshActiveLocale();
-                StartLobbyConfigSync();
+                SyncLobbyConfig();
                 if (!_definitionsReady)
                     EnsureCoreDefinitionsCreated(false);
                 TryDiscoverExistingBlueSky(NetworkSingleton<ProductManager>.Instance);
@@ -400,10 +418,17 @@ namespace BlueSkyMod
 
                 bool shopsReady = TryInjectPristinePseudoIntoShops();
                 _mmpShopsReady = shopsReady;
-                if (_shopToken == null && !shopsReady)
-                    _shopToken = MelonCoroutines.Start(InjectShopListingsRoutine());
+                if (AwaitingHostConfig)
+                {
+                    LogWarn($"No Blue Sky settings received from the host yet — Pure Ephedrine stays unavailable until then. The host needs Blue Sky Mod v{ModVersion}+.");
+                    MmpNotify("Warn", "Waiting for the host's Blue Sky settings. The host needs the same mod version.", "Warte auf die Blue-Sky-Einstellungen des Hosts. Der Host braucht dieselbe Mod-Version.");
+                }
+                else if (!shopsReady)
+                    StartShopInjection();
 
-                ApplyActiveConfigLive(allowListingPriceUpdate: false);
+                // Saved prices are loaded now, so follow setting changes made since this save was written.
+                _savedPricesLoaded = true;
+                ApplyActiveConfigLive(allowListingPriceUpdate: true);
                 UpdateModManagerPlusStatus();
                 sw.Stop();
                 LogMsg($"Blue Sky v{ModVersion} ({BuildVariant}) Injection Complete ({sw.ElapsedMilliseconds} ms of post-load work, station canvas ready: {canvasReady}).");

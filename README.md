@@ -3,7 +3,7 @@
 A MelonLoader (IL2CPP) mod for **Schedule I** that adds a full **Blue Sky Meth** production chain, custom **99.1% Pure** effect, synced multiplayer held-item/avatar visuals, and a built-in save cleaner for safe mod uninstallation.
 
 - **Author:** J1gno
-- **Target Branch:** Schedule I `0.4.8` IL2CPP (main Steam branch)
+- **Target Branch:** Schedule I `0.4.9` IL2CPP (main Steam branch)
 - **Dependencies:** [MelonLoader](https://melonwiki.xyz/#/?id=requirements) `0.7.5+`, [S1API (Forked)](https://www.nexusmods.com/schedule1/mods/1194) `3.3.0+` (`S1API.Il2Cpp.MelonLoader.dll` + `Plugins` + `UserLibs`), and [ModManagerPlus](https://www.nexusmods.com/schedule1/mods/3416) (recommended for in-game UI, updates, and one-click safe uninstall — integrated via soft reflection with zero hard DLL dependency)
 
 ---
@@ -13,8 +13,9 @@ A MelonLoader (IL2CPP) mod for **Schedule I** that adds a full **Blue Sky Meth**
 - **Pure Ephedrine (`pseudo_pristine`):** Heavenly-quality precursor sold alongside vanilla Pseudo (Standard build inherits vanilla Pseudo's unlock rank; Instant Unlock build removes the rank gate).
 - **Liquid Meth (Blue) (`liquid_meth_blue`):** Crafted at the Chemistry Station (`Blue Meth` recipe: Pure Ephedrine + Acid + Phosphorus).
 - **Blue Sky Meth (`meth_bluesky`):** Baked from Liquid Meth (Blue) in the Lab Oven with blue crystal shards, custom shatter particles, packaged icons, and synced third-person visuals (unpackaged, baggie, jar, and brick).
-- **`99.1% Pure` Effect (`bluesky_purity`):** Custom effect carried over into mixes, boosting mix base value and applying player/NPC visuals and speed effects cleanly across singleplayer and multiplayer.
-- **8-Language Localization:** Automatically follows Schedule I `0.4.8`'s active language (EN, ES, FR, DE, IT, PT, RU, ZH).
+- **`99.1% Pure` Effect (`bluesky_purity`):** Custom effect that vanilla mixes cannot roll. Mixes made from Blue Sky always keep it and inherit its value bonus (+35%) and addictiveness (100%), both configurable. Applies player/NPC visuals and speed effects cleanly across singleplayer and multiplayer.
+- **Host-Controlled Co-op:** The host's balance settings and build variant (Standard / Instant Unlock) sync to every player through the Steam lobby, and only the host can change them. Every player needs the same mod version; until the host's settings arrive, clients can't buy Pure Ephedrine, and the host gets an on-screen hint when a player has no Blue Sky Mod or a different version.
+- **8-Language Localization:** Automatically follows Schedule I's active language (EN, ES, FR, DE, IT, PT, JA, ZH).
 - **ModManagerPlus Integration & Safe Uninstallation:** Integrates with [ModManagerPlus](https://www.nexusmods.com/schedule1/mods/3416) for live status, feature health/repair, update checks, and one-click mid-save uninstallation (`Uninstall From Current Save` / `Uninstall On Next Load`), with `bluesky_uninstall` in the console kept as a fallback. Always backs up the save to `UserData/BlueSkyMod_Backups/` before scrubbing.
 
 ---
@@ -88,7 +89,7 @@ Quick reference for the main places to customize values, items, visuals, or hook
 ├── ItemDefinitions.cs             # Custom items, '99.1% Pure' effect, recipes, shop injection
 ├── StationInjection.cs            # Chemistry Station UI, MP RPC safety nets, Lab Oven shatter visuals
 ├── VisualsAndAvatars.cs           # Palette, runtime icon tinting, stored/held/MP avatar visuals
-├── BlueSkyLocalization.cs         # 8-language localization synced with Schedule I 0.4.8
+├── BlueSkyLocalization.cs         # 8-language localization synced with Schedule I
 ├── BlueSkyConfigValues.cs         # Pure-C# config defaults, ranges, clamping & Steam Lobby wire codec
 ├── BlueSkyConfig.cs               # Real-time MelonPreferences sliders & Host-only Steam Lobby MP sync
 ├── ModManagerPlusCompat.cs        # Soft-reflection ModManagerPlus integration (UI tabs, status, health, uninstall)
@@ -114,6 +115,10 @@ Quick reference for the main places to customize values, items, visuals, or hook
 - **Console Fallback (without ModManagerPlus):** Open the developer console (`~`) while loaded in your save and run `bluesky_uninstall`, or set `UninstallOnNextLoad = true` under `[BlueSkyMod]` in `UserData/MelonPreferences.cfg` before loading.
 
 In multiplayer, the **host** runs the uninstall step first, then both host and clients disable/remove the DLL.
+
+If some save files could not be cleaned, the final message says how many: keep the mod installed and check `MelonLoader/Latest.log`. Restoring a backup or starting a new game in a cleaned slot turns the mod back on for it.
+
+The mod stores a small `BlueSkyMod.cfg` in the save folder (the settings its asking prices were last matched to). Uninstalling removes it.
 
 ---
 

@@ -25,6 +25,8 @@ namespace BlueSkyMod
         public string LabRecipeTitle { get; }
         public string UninstallPopupTitle { get; }
         public string UninstallPopupBodyTemplate { get; }
+        public string UninstallSkippedBodyTemplate { get; }
+        public string MissingModTemplate { get; }
 
         public BlueSkyStrings(
             string code,
@@ -36,7 +38,9 @@ namespace BlueSkyMod
             string blueSkyEffectDescription,
             string labRecipeTitle,
             string uninstallPopupTitle,
-            string uninstallPopupBodyTemplate)
+            string uninstallPopupBodyTemplate,
+            string uninstallSkippedBodyTemplate,
+            string missingModTemplate)
         {
             Code                       = code;
             PristinePseudoName         = pristinePseudoName;
@@ -48,6 +52,8 @@ namespace BlueSkyMod
             LabRecipeTitle             = labRecipeTitle;
             UninstallPopupTitle        = uninstallPopupTitle;
             UninstallPopupBodyTemplate = uninstallPopupBodyTemplate;
+            UninstallSkippedBodyTemplate = uninstallSkippedBodyTemplate;
+            MissingModTemplate         = missingModTemplate;
         }
     }
 
@@ -63,7 +69,9 @@ namespace BlueSkyMod
             blueSkyEffectDescription: "Walter's signature 99.1% chemically pure formula. Triggers an intense euphoric rush, hyper-focus, blazing speed, and glowing blue eyes.",
             labRecipeTitle: "Blue Meth",
             uninstallPopupTitle: "Blue Sky Mod Cleaned",
-            uninstallPopupBodyTemplate: "Save cleaned & backed up!\nClose game & remove {0}.\nBackup: UserData\\BlueSkyMod_Backups");
+            uninstallPopupBodyTemplate: "Save cleaned & backed up!\nClose game & remove {0}.\nBackup: UserData\\BlueSkyMod_Backups",
+            uninstallSkippedBodyTemplate: "{0} save file(s) could not be cleaned!\nKeep the mod and check MelonLoader\\Latest.log.\nBackup: UserData\\BlueSkyMod_Backups",
+            missingModTemplate: "{0} needs Blue Sky Mod v{1}");
 
         public static readonly BlueSkyStrings Spanish = new BlueSkyStrings(
             code: "es",
@@ -75,7 +83,9 @@ namespace BlueSkyMod
             blueSkyEffectDescription: "La fórmula química característica de Walter con 99,1 % de pureza. Provoca una euforia intensa, hiperconcentración, velocidad vertiginosa y ojos azul brillante.",
             labRecipeTitle: "Meta azul",
             uninstallPopupTitle: "Blue Sky Mod limpiado",
-            uninstallPopupBodyTemplate: "¡Partida limpiada y respaldada!\nCierra el juego y elimina {0}.\nCopia: UserData\\BlueSkyMod_Backups");
+            uninstallPopupBodyTemplate: "¡Partida limpiada y respaldada!\nCierra el juego y elimina {0}.\nCopia: UserData\\BlueSkyMod_Backups",
+            uninstallSkippedBodyTemplate: "¡{0} archivo(s) no se pudieron limpiar!\nConserva el mod y revisa MelonLoader\\Latest.log.\nCopia: UserData\\BlueSkyMod_Backups",
+            missingModTemplate: "{0} necesita Blue Sky Mod v{1}");
 
         public static readonly BlueSkyStrings French = new BlueSkyStrings(
             code: "fr",
@@ -87,7 +97,9 @@ namespace BlueSkyMod
             blueSkyEffectDescription: "La formule chimique emblématique de Walter pure à 99,1 %. Déclenche une euphorie intense, une hyper-concentration, une vitesse fulgurante et des yeux bleu lumineux.",
             labRecipeTitle: "Meth bleue",
             uninstallPopupTitle: "Blue Sky Mod nettoyé",
-            uninstallPopupBodyTemplate: "Sauvegarde nettoyée et sauvegardée !\nFermez le jeu et supprimez {0}.\nSauvegarde : UserData\\BlueSkyMod_Backups");
+            uninstallPopupBodyTemplate: "Sauvegarde nettoyée et sauvegardée !\nFermez le jeu et supprimez {0}.\nSauvegarde : UserData\\BlueSkyMod_Backups",
+            uninstallSkippedBodyTemplate: "{0} fichier(s) n'ont pas pu être nettoyés !\nGardez le mod et consultez MelonLoader\\Latest.log.\nSauvegarde : UserData\\BlueSkyMod_Backups",
+            missingModTemplate: "{0} a besoin de Blue Sky Mod v{1}");
 
         public static readonly BlueSkyStrings German = new BlueSkyStrings(
             code: "de",
@@ -99,7 +111,9 @@ namespace BlueSkyMod
             blueSkyEffectDescription: "Walters legendäre, zu 99,1 % chemisch reine Formel. Löst einen intensiven Rausch, Hyperfokus, rasende Geschwindigkeit und leuchtend blaue Augen aus.",
             labRecipeTitle: "Blaues Meth",
             uninstallPopupTitle: "Blue Sky Mod bereinigt",
-            uninstallPopupBodyTemplate: "Spielstand bereinigt & gesichert!\nSpiel schließen und {0} entfernen.\nBackup: UserData\\BlueSkyMod_Backups");
+            uninstallPopupBodyTemplate: "Spielstand bereinigt & gesichert!\nSpiel schließen und {0} entfernen.\nBackup: UserData\\BlueSkyMod_Backups",
+            uninstallSkippedBodyTemplate: "{0} Datei(en) konnten nicht bereinigt werden!\nMod behalten und MelonLoader\\Latest.log prüfen.\nBackup: UserData\\BlueSkyMod_Backups",
+            missingModTemplate: "{0} braucht Blue Sky Mod v{1}");
 
         public static readonly BlueSkyStrings Italian = new BlueSkyStrings(
             code: "it",
@@ -111,7 +125,9 @@ namespace BlueSkyMod
             blueSkyEffectDescription: "L'iconica formula chimica di Walter pura al 99,1%. Scatena un'intensa euforia, iper-concentrazione, velocità fulminea e occhi blu luminescenti.",
             labRecipeTitle: "Meta blu",
             uninstallPopupTitle: "Blue Sky Mod rimosso",
-            uninstallPopupBodyTemplate: "Salvataggio pulito e salvato!\nChiudi il gioco ed elimina {0}.\nBackup: UserData\\BlueSkyMod_Backups");
+            uninstallPopupBodyTemplate: "Salvataggio pulito e salvato!\nChiudi il gioco ed elimina {0}.\nBackup: UserData\\BlueSkyMod_Backups",
+            uninstallSkippedBodyTemplate: "Impossibile pulire {0} file!\nTieni la mod e controlla MelonLoader\\Latest.log.\nBackup: UserData\\BlueSkyMod_Backups",
+            missingModTemplate: "{0} ha bisogno di Blue Sky Mod v{1}");
 
         public static readonly BlueSkyStrings PortugueseBrazil = new BlueSkyStrings(
             code: "pt-BR",
@@ -123,7 +139,9 @@ namespace BlueSkyMod
             blueSkyEffectDescription: "A fórmula química icônica de Walter com 99,1% de pureza. Causa euforia intensa, hiperfoco, velocidade extrema e olhos azul-brilhantes.",
             labRecipeTitle: "Meta azul",
             uninstallPopupTitle: "Blue Sky Mod limpo",
-            uninstallPopupBodyTemplate: "Save limpo e com backup!\nFeche o jogo e remova {0}.\nBackup: UserData\\BlueSkyMod_Backups");
+            uninstallPopupBodyTemplate: "Save limpo e com backup!\nFeche o jogo e remova {0}.\nBackup: UserData\\BlueSkyMod_Backups",
+            uninstallSkippedBodyTemplate: "{0} arquivo(s) não puderam ser limpos!\nMantenha o mod e veja MelonLoader\\Latest.log.\nBackup: UserData\\BlueSkyMod_Backups",
+            missingModTemplate: "{0} precisa do Blue Sky Mod v{1}");
 
         public static readonly BlueSkyStrings Japanese = new BlueSkyStrings(
             code: "ja",
@@ -135,7 +153,9 @@ namespace BlueSkyMod
             blueSkyEffectDescription: "ウォルター自慢の純度99.1%の化学純粋処方。強烈な多幸感、超集中、圧倒的なスピード、そして青く光る瞳をもたらします。",
             labRecipeTitle: "ブルーメス",
             uninstallPopupTitle: "Blue Sky Mod 削除完了",
-            uninstallPopupBodyTemplate: "セーブのクリーンアップとバックアップが完了しました！\nゲームを閉じて {0} を削除してください。\nバックアップ: UserData\\BlueSkyMod_Backups");
+            uninstallPopupBodyTemplate: "セーブのクリーンアップとバックアップが完了しました！\nゲームを閉じて {0} を削除してください。\nバックアップ: UserData\\BlueSkyMod_Backups",
+            uninstallSkippedBodyTemplate: "{0} 個のファイルを処理できませんでした！\nModを残して MelonLoader\\Latest.log を確認してください。\nバックアップ: UserData\\BlueSkyMod_Backups",
+            missingModTemplate: "{0} には Blue Sky Mod v{1} が必要です");
 
         public static readonly BlueSkyStrings ChineseSimplified = new BlueSkyStrings(
             code: "zh-Hans",
@@ -147,7 +167,9 @@ namespace BlueSkyMod
             blueSkyEffectDescription: "沃尔特标志性的99.1%高纯度配方。触发强烈亢奋、高度专注、极速移动与发光的蓝眼。",
             labRecipeTitle: "蓝冰",
             uninstallPopupTitle: "Blue Sky Mod 已清理",
-            uninstallPopupBodyTemplate: "存档已清理并备份！\n请关闭游戏并删除 {0}。\n备份位置：UserData\\BlueSkyMod_Backups");
+            uninstallPopupBodyTemplate: "存档已清理并备份！\n请关闭游戏并删除 {0}。\n备份位置：UserData\\BlueSkyMod_Backups",
+            uninstallSkippedBodyTemplate: "{0} 个存档文件无法清理！\n请保留模组并查看 MelonLoader\\Latest.log。\n备份位置：UserData\\BlueSkyMod_Backups",
+            missingModTemplate: "{0} 需要 Blue Sky Mod v{1}");
 
         public static readonly BlueSkyStrings[] AllLanguages =
         {

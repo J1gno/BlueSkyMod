@@ -45,6 +45,9 @@ namespace BlueSkyMod
     {
         private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
+        // Written into the save after each save: the settings its asking prices were last matched to.
+        public const string SavedSettingsFileName = "BlueSkyMod.cfg";
+
         private const string LegacyOvenRecipe   = "Recipe_Cook_BlueSky";
         private const string LegacyOvenRecipeId = "10xmeth_bluesky";
 
@@ -79,10 +82,13 @@ namespace BlueSkyMod
             public int ProductEntriesRemoved;
             public int FiltersCleaned;
             public int DeliveriesCleaned;
+            public readonly HashSet<string> SkippedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            public int FilesSkipped => SkippedFiles.Count;
 
             public string FormatSummary()
             {
-                return $"Modified {FilesModified}/{FilesScanned} file(s): {ItemsRemoved} item slot(s), {StationsCleared} station op/config(s), {ContractsCleared} contract(s), {ProductEntriesRemoved} product record(s), {FiltersCleaned} slot filter(s), {DeliveriesCleaned} delivery record(s) cleaned.";
+                return $"Modified {FilesModified}/{FilesScanned} file(s): {ItemsRemoved} item slot(s), {StationsCleared} station op/config(s), {ContractsCleared} contract(s), {ProductEntriesRemoved} product record(s), {FiltersCleaned} slot filter(s), {DeliveriesCleaned} delivery record(s) cleaned."
+                    + (FilesSkipped > 0 ? $" WARNING: {FilesSkipped} file(s) could not be cleaned (see warnings above)." : string.Empty);
             }
         }
 
@@ -138,6 +144,37 @@ namespace BlueSkyMod
             }
         }
 
+        // Creation time from Metadata.json: stays the same when re-saving, differs for a new game in the same slot.
+        public static string GetSaveIdentity(string saveFolder)
+        {
+            try
+            {
+                var created = JObject.Parse(File.ReadAllText(Path.Combine(saveFolder, "Metadata.json"), Utf8NoBom))["CreationDate"];
+                return $"{created["Year"]}-{created["Month"]}-{created["Day"]} {created["Hour"]}:{created["Minute"]}:{created["Second"]}";
+            }
+            catch { return string.Empty; }
+        }
+
+        // False once the slot holds another save or mod data again (e.g. a restored backup).
+        public static bool IsStillCleaned(string saveFolder, string cleanedIdentity)
+        {
+            if (GetSaveIdentity(saveFolder) != cleanedIdentity) return false;
+            try
+            {
+                string moddedRoot = Path.Combine(saveFolder, "Modded") + Path.DirectorySeparatorChar;
+                var ctx = new ScrubContext();
+                foreach (string path in Directory.GetFiles(saveFolder, "*.json", SearchOption.AllDirectories))
+                {
+                    if (path.IndexOf("BlueSkyMod_Backups", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        path.StartsWith(moddedRoot, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (ContainsAnyModToken(File.ReadAllText(path, Utf8NoBom), ctx)) return false;
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
         public static ScrubStats ScrubSaveFolder(string saveFolder, Action<string> logWarn = null)
         {
             var stats = new ScrubStats();
@@ -153,7 +190,13 @@ namespace BlueSkyMod
                 return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a, b);
             });
 
-            ScrubContext ctx = BuildScrubContext(trimmedRoot, moddedRoot, files, logWarn);
+            void Skip(string file, string message)
+            {
+                stats.SkippedFiles.Add(file);
+                logWarn?.Invoke(message);
+            }
+
+            ScrubContext ctx = BuildScrubContext(trimmedRoot, moddedRoot, files, Skip);
 
             for (int i = 0; i < files.Length; i++)
             {
@@ -169,7 +212,7 @@ namespace BlueSkyMod
                 try { raw = File.ReadAllText(path, Utf8NoBom); }
                 catch (Exception ex)
                 {
-                    logWarn?.Invoke($"Could not read '{path}': {ex.Message}");
+                    Skip(path, $"Could not read '{path}': {ex.Message}");
                     continue;
                 }
 
@@ -180,7 +223,7 @@ namespace BlueSkyMod
                 try { root = JObject.Parse(raw); }
                 catch (Exception ex)
                 {
-                    logWarn?.Invoke($"Skipping non-standard JSON '{path}': {ex.Message}");
+                    Skip(path, $"Skipping non-standard JSON '{path}': {ex.Message}");
                     continue;
                 }
 
@@ -197,7 +240,7 @@ namespace BlueSkyMod
                     }
                     catch (Exception ex)
                     {
-                        logWarn?.Invoke($"Could not remove derived product file '{path}': {ex.Message}");
+                        Skip(path, $"Could not remove derived product file '{path}': {ex.Message}");
                     }
                     continue;
                 }
@@ -230,7 +273,7 @@ namespace BlueSkyMod
                             }
                             catch (Exception ex)
                             {
-                                logWarn?.Invoke($"Could not remove legacy contract file '{path}': {ex.Message}");
+                                Skip(path, $"Could not remove legacy contract file '{path}': {ex.Message}");
                             }
                             continue;
                         }
@@ -256,9 +299,12 @@ namespace BlueSkyMod
                     root["IsContractOffered"]?.Type == JTokenType.Boolean &&
                     !root["IsContractOffered"].Value<bool>())
                 {
-                    TryClearSiblingMessageResponses(Path.GetDirectoryName(path), stats, logWarn);
+                    TryClearSiblingMessageResponses(Path.GetDirectoryName(path), stats, Skip);
                 }
             }
+
+            try { File.Delete(Path.Combine(saveFolder, SavedSettingsFileName)); }
+            catch (Exception ex) { logWarn?.Invoke($"Could not remove '{SavedSettingsFileName}': {ex.Message}"); }
 
             return stats;
         }
@@ -302,7 +348,7 @@ namespace BlueSkyMod
             }
         }
 
-        private static void TryClearSiblingMessageResponses(string npcDir, ScrubStats stats, Action<string> logWarn)
+        private static void TryClearSiblingMessageResponses(string npcDir, ScrubStats stats, Action<string, string> skip)
         {
             if (string.IsNullOrEmpty(npcDir)) return;
             string[] candidates = { "MessageConversation.json", "Messages.json" };
@@ -323,12 +369,12 @@ namespace BlueSkyMod
                 }
                 catch (Exception ex)
                 {
-                    logWarn?.Invoke($"Could not clear legacy message responses in '{msgPath}': {ex.Message}");
+                    skip(msgPath, $"Could not clear legacy message responses in '{msgPath}': {ex.Message}");
                 }
             }
         }
 
-        private static ScrubContext BuildScrubContext(string saveFolder, string moddedRoot, string[] files, Action<string> logWarn)
+        private static ScrubContext BuildScrubContext(string saveFolder, string moddedRoot, string[] files, Action<string, string> skip)
         {
             var ctx = new ScrubContext();
             var allCreatedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -377,7 +423,7 @@ namespace BlueSkyMod
                 }
                 catch (Exception ex)
                 {
-                    logWarn?.Invoke($"Could not pre-scan Products.json for Blue Sky mixes: {ex.Message}");
+                    skip(productsPath, $"Could not pre-scan Products.json for Blue Sky mixes: {ex.Message}");
                 }
             }
 
@@ -1185,8 +1231,9 @@ namespace BlueSkyMod
         // without logging missing-registry warnings or rendering `[?]`.
         private static bool ScrubMessageItemReplacement(JObject obj, ScrubStats stats, ScrubContext ctx)
         {
-            if (obj["Type"]?.Type != JTokenType.Integer || obj["Type"].Value<int>() != 9)
-                return false;
+            if (obj["Type"]?.Type != JTokenType.Integer) return false;
+            if (obj["Type"].Value<int>() == 15) return ScrubMessageItemList(obj, stats, ctx);
+            if (obj["Type"].Value<int>() != 9) return false;
             if (!(obj["Strings"] is JArray strings) || strings.Count == 0 || strings[0].Type != JTokenType.String)
                 return false;
 
@@ -1214,6 +1261,47 @@ namespace BlueSkyMod
                 intArr.Clear();
 
             stats.ProductEntriesRemoved++;
+            return true;
+        }
+
+        // `Arg.List` (Type == 15, e.g. supplier order confirmations) packs its entries flat:
+        // Ints = [display mode, then (type, string count, int count, ints...) per entry].
+        private static bool ScrubMessageItemList(JObject list, ScrubStats stats, ScrubContext ctx)
+        {
+            if (!(list["Strings"] is JArray strings) || !(list["Ints"] is JArray ints) || ints.Count == 0 ||
+                !ContainsAnyModToken(strings.ToString(), ctx))
+                return false;
+
+            var newStrings = new JArray();
+            var newInts = new JArray(ints[0]);
+            bool changed = false;
+            int s = 0, i = 1;
+            while (i < ints.Count)
+            {
+                if (i + 3 > ints.Count) return false; // unknown layout: leave untouched
+                int stringCount = ints[i + 1].Value<int>(), intCount = ints[i + 2].Value<int>();
+                if (stringCount < 0 || intCount < 0 || s + stringCount > strings.Count || i + 3 + intCount > ints.Count) return false;
+
+                var entry = new JObject { ["Type"] = ints[i], ["Strings"] = new JArray(), ["Ints"] = new JArray() };
+                var entryStrings = (JArray)entry["Strings"];
+                var entryInts = (JArray)entry["Ints"];
+                for (int k = 0; k < stringCount; k++) entryStrings.Add(strings[s + k]);
+                for (int k = 0; k < intCount; k++) entryInts.Add(ints[i + 3 + k]);
+                s += stringCount;
+                i += 3 + intCount;
+
+                changed |= ScrubMessageItemReplacement(entry, stats, ctx);
+
+                newInts.Add(entry["Type"]);
+                newInts.Add(entryStrings.Count);
+                newInts.Add(entryInts.Count);
+                foreach (var v in entryInts) newInts.Add(v);
+                foreach (var v in entryStrings) newStrings.Add(v);
+            }
+            if (!changed) return false;
+
+            list["Strings"] = newStrings;
+            list["Ints"] = newInts;
             return true;
         }
 

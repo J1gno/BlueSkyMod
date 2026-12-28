@@ -31,6 +31,8 @@ internal static class SaveCleanerTests
         Run("LocalizationResolutionAndFallbacks", TestLocalizationResolutionAndFallbacks);
         Run("CoopInventoriesVehiclesAndMessageReplacements", TestCoopInventoriesVehiclesAndMessageReplacements);
         Run("ConfigValuesClampingAndLobbyWireRoundTrip", TestConfigValuesClampingAndLobbyWireRoundTrip);
+        Run("AskingPriceFollowsMarketWithinGameCap", TestAskingPriceFollowsMarketWithinGameCap);
+        Run("SkippedFilesAreCountedAndCleanedSavesRecognised", TestSkippedFilesAreCountedAndCleanedSavesRecognised);
 
         Console.WriteLine($"SaveCleanerTests: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
@@ -781,6 +783,11 @@ internal static class SaveCleanerTests
             Assert(!string.IsNullOrWhiteSpace(lang.UninstallPopupTitle), $"Missing UninstallPopupTitle for {lang.Code}");
             Assert(lang.UninstallPopupBodyTemplate.Contains("{0}"), $"UninstallPopupBodyTemplate missing {{0}} placeholder for {lang.Code}");
             string formatted = string.Format(lang.UninstallPopupBodyTemplate, "BlueSkyMod.dll");
+            Assert(formatted.Split('\n').Length == 3 && formatted.Split('\n')[1].Contains("BlueSkyMod.dll"), $"Second popup line is shown as the in-game notice and must name the DLL for {lang.Code}");
+            string skipped = string.Format(lang.UninstallSkippedBodyTemplate, 7);
+            Assert(skipped.Split('\n').Length == 3 && skipped.Contains("7"), $"Bad UninstallSkippedBodyTemplate for {lang.Code}");
+            string missing = string.Format(lang.MissingModTemplate, "Sam", "1.9.7");
+            Assert(missing.Contains("Sam") && missing.Contains("1.9.7"), $"Bad MissingModTemplate for {lang.Code}");
             Assert(formatted.Contains("BlueSkyMod.dll"), $"Formatted uninstall popup missing DLL name for {lang.Code}");
         }
 
@@ -890,6 +897,12 @@ internal static class SaveCleanerTests
                                 new JObject { ["Name"] = "Item3", ["Value"] = new JObject { ["Type"] = 9, ["Strings"] = new JArray("pseudo_pristine"), ["Ints"] = new JArray() } },
                                 new JObject { ["Name"] = "Vanilla", ["Value"] = new JObject { ["Type"] = 9, ["Strings"] = new JArray("ogkush"), ["Ints"] = new JArray(3) } },
                                 new JObject { ["Name"] = "OtherMod", ["Value"] = new JObject { ["Type"] = 9, ["Strings"] = new JArray("other_mod_item"), ["Ints"] = new JArray(1) } }
+                            },
+                            // Supplier order confirmation: a list packed as [mode, (type, string count, int count, ints...)...].
+                            ["_appends"] = new JArray
+                            {
+                                new JObject { ["Type"] = 15, ["Strings"] = new JArray("ogkushseed", "pseudo_pristine", "acid"), ["Ints"] = new JArray(1, 9, 1, 1, 4, 9, 1, 1, 3, 9, 1, 1, 2) },
+                                new JObject { ["Type"] = 15, ["Strings"] = new JArray("ogkushseed"), ["Ints"] = new JArray(1, 9, 1, 1, 1) }
                             }
                         }
                     }
@@ -934,6 +947,11 @@ internal static class SaveCleanerTests
             var scrubbedMsg = JObject.Parse(scrubbedNpc["NPCs"][0]["AdditionalDatas"][0]["Contents"].Value<string>());
             var reps = (JArray)scrubbedMsg["MessageHistory"][0]["Text"]["_replacements"];
 
+            var appends = (JArray)scrubbedMsg["MessageHistory"][0]["Text"]["_appends"];
+            Assert(appends[0].ToString(Formatting.None) == "{\"Type\":15,\"Strings\":[\"ogkushseed\",\"3x Pure Ephedrine\",\"acid\"],\"Ints\":[1,9,1,1,4,0,1,0,9,1,1,2]}",
+                "Pure Ephedrine in a supplier order list not converted to Literal: " + appends[0].ToString(Formatting.None));
+            Assert(appends[1].ToString(Formatting.None) == "{\"Type\":15,\"Strings\":[\"ogkushseed\"],\"Ints\":[1,9,1,1,1]}", "Vanilla order list touched.");
+
             Assert(reps[0]["Value"]["Type"].Value<int>() == 0 && reps[0]["Value"]["Strings"][0].Value<string>() == "2x Blue Sky" && ((JArray)reps[0]["Value"]["Ints"]).Count == 0,
                 "Blue Sky 0.4.8 message replacement not converted to Literal.");
             Assert(reps[1]["Value"]["Type"].Value<int>() == 0 && reps[1]["Value"]["Strings"][0].Value<string>() == "1x Blue Sky Mix",
@@ -972,7 +990,8 @@ internal static class SaveCleanerTests
             PlayerFovBoost          = 15f,
             PlayerCameraShake       = 0.1f,
             PlayerVisualIntensity   = 0.75f,
-            NpcSpeedMultiplier      = 2.1f
+            NpcSpeedMultiplier      = 2.1f,
+            InstantUnlock           = true
         };
 
         Assert(custom.EffectiveBlueSkyPrice == 900f, "Custom EffectiveBlueSkyPrice should be 600 * 1.5 = 900.");
@@ -981,6 +1000,9 @@ internal static class SaveCleanerTests
         string wire = custom.Serialize();
         Assert(BlueSkyConfigValues.TryParse(wire, out var roundTripped), "Serialized config failed to parse.");
         Assert(roundTripped == custom, "Round-tripped config did not match original values.");
+        Assert(roundTripped.InstantUnlock, "Host build variant (InstantUnlock) should reach clients.");
+        Assert(BlueSkyConfigValues.TryParse(defaults.Serialize(), out var standardHost) && !standardHost.InstantUnlock && standardHost != custom,
+            "Standard host should keep the rank gate on clients.");
 
         var extreme = new BlueSkyConfigValues
         {
@@ -1010,8 +1032,71 @@ internal static class SaveCleanerTests
         Assert(extreme.BlueSkyAddictiveness == BlueSkyConfigValues.MaxAddictiveness, "Addictiveness should clamp to max.");
 
         Assert(!BlueSkyConfigValues.TryParse(null, out _), "Null payload should fail.");
-        Assert(!BlueSkyConfigValues.TryParse("v2|450|1|340", out _), "Wrong wire version should fail.");
-        Assert(!BlueSkyConfigValues.TryParse("v1|NaN|1|340|150|0.35|50|10|300|1|1.35|10|0.28|1|1.85", out _), "NaN payload should fail.");
+        Assert(!BlueSkyConfigValues.TryParse("v2|450|1|340", out _), "Truncated payload should fail.");
+        Assert(!BlueSkyConfigValues.TryParse("v1|450|1|340|150|0.35|50|10|300|1|1.35|10|0.28|1|1.85", out _), "Wrong wire version should fail.");
+        Assert(!BlueSkyConfigValues.TryParse("v2|NaN|1|340|150|0.35|50|10|300|1|1.35|10|0.28|1|1.85|0", out _), "NaN payload should fail.");
+        Assert(!BlueSkyConfigValues.TryParse("v2|450|1|340|150|0.35|50|10|300|1|1.35|10|0.28|1|1.85|x", out _), "Invalid build flag should fail.");
+    }
+
+    private static void TestAskingPriceFollowsMarketWithinGameCap()
+    {
+        Assert(BlueSkyConfigValues.MaxLabOvenYield == 20, "A batch must fit one 20-stack output slot or the oven locks up.");
+
+        Assert(BlueSkyConfigValues.FollowsMarket(450f, 450f, 600f, out float asking) && asking == 600f, "Untouched price should follow the market.");
+        Assert(!BlueSkyConfigValues.FollowsMarket(500f, 450f, 600f, out _), "Manual price must be left alone.");
+        Assert(!BlueSkyConfigValues.FollowsMarket(450f, 450f, 450f, out _), "No change, no update.");
+
+        // The game caps asking prices at $999; the price must come back down again afterwards.
+        Assert(BlueSkyConfigValues.FollowsMarket(450f, 450f, 2000f, out asking) && asking == 999f, "Asking price should stop at the game's cap.");
+        Assert(!BlueSkyConfigValues.FollowsMarket(999f, 2000f, 3000f, out _), "Already at the cap.");
+        Assert(BlueSkyConfigValues.FollowsMarket(999f, 2000f, 450f, out asking) && asking == 450f, "Capped price should follow the market back down.");
+        // The game itself lists new mixes uncapped until the next save/load.
+        Assert(BlueSkyConfigValues.FollowsMarket(1300f, 1300f, 800f, out asking) && asking == 800f, "Uncapped new mix price should follow the market.");
+    }
+
+    private static void TestSkippedFilesAreCountedAndCleanedSavesRecognised()
+    {
+        string saveDir = CreateTempDir();
+        try
+        {
+            JObject Metadata(int second, string version) => new JObject
+            {
+                ["DataType"] = "MetaData",
+                ["CreationDate"] = new JObject { ["GameVersion"] = version, ["Year"] = 2026, ["Month"] = 9, ["Day"] = 19, ["Hour"] = 19, ["Minute"] = 57, ["Second"] = second }
+            };
+            string metadata = Path.Combine(saveDir, "Metadata.json");
+            string cartel = Path.Combine(saveDir, "Cartel.json");
+            var modCartel = new JObject { ["DataType"] = "CartelData", ["ActiveCartelDeal"] = new JObject { ["RequestedProductID"] = "meth_bluesky" } };
+            WriteJson(metadata, Metadata(19, "0.4.8"));
+            WriteJson(cartel, modCartel);
+            WriteJson(Path.Combine(saveDir, "Modded", "OtherMod.json"), new JObject { ["Note"] = "meth_bluesky" });
+            string settings = Path.Combine(saveDir, BlueSkySaveCleaner.SavedSettingsFileName);
+            File.WriteAllText(settings, "v2");
+            string broken = Path.Combine(saveDir, "Broken.json");
+            File.WriteAllText(broken, "{ \"ID\": \"meth_bluesky\", ");
+
+            var stats = BlueSkySaveCleaner.ScrubSaveFolder(saveDir);
+            Assert(stats.FilesSkipped == 1, $"Expected 1 skipped file, got {stats.FilesSkipped}.");
+            Assert(stats.FormatSummary().Contains("1 file(s) could not be cleaned"), "Summary must mention skipped files.");
+            Assert(!File.Exists(settings), "The mod's own settings file should be removed from the save.");
+            string id = BlueSkySaveCleaner.GetSaveIdentity(saveDir);
+            Assert(!BlueSkySaveCleaner.IsStillCleaned(saveDir, id), "Mod data left in a skipped file means the save is not clean.");
+
+            File.Delete(broken);
+            Assert(BlueSkySaveCleaner.ScrubSaveFolder(saveDir).FilesSkipped == 0, "Nothing should be skipped now.");
+            Assert(BlueSkySaveCleaner.IsStillCleaned(saveDir, id), "Cleaned save should be recognised.");
+            WriteJson(metadata, Metadata(19, "0.4.9"));
+            Assert(BlueSkySaveCleaner.IsStillCleaned(saveDir, id), "Re-saving on a newer game version is still the same save.");
+
+            WriteJson(cartel, modCartel);
+            Assert(!BlueSkySaveCleaner.IsStillCleaned(saveDir, id), "A restored backup contains mod data again.");
+            BlueSkySaveCleaner.ScrubSaveFolder(saveDir);
+            WriteJson(metadata, Metadata(20, "0.4.9"));
+            Assert(!BlueSkySaveCleaner.IsStillCleaned(saveDir, id), "A new game in the same slot is a different save.");
+        }
+        finally
+        {
+            if (Directory.Exists(saveDir)) Directory.Delete(saveDir, true);
+        }
     }
 }
-

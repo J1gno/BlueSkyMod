@@ -216,8 +216,8 @@ namespace BlueSkyMod
                             "Maximum stack size for Pure Ephedrine (default: 50).",
                             "Maximale Stapelgröße für Reines Ephedrin (Standard: 50).");
                         AddMmpLiveSetting(production, "lab_oven_yield", _prefLabOvenYield, appliesLive, canEditConfig,
-                            "Number of Blue Sky crystals produced per Lab Oven cook (default: 10).",
-                            "Anzahl produzierter Blue-Sky-Kristalle pro Laborofen-Durchgang (Standard: 10).");
+                            "Number of Blue Sky crystals produced per Lab Oven cook (default: 10, max: 20).",
+                            "Anzahl produzierter Blue-Sky-Kristalle pro Laborofen-Durchgang (Standard: 10, max. 20).");
                         AddMmpLiveSetting(production, "cook_time_mins", _prefCookTimeMinutes, appliesLive, canEditConfig,
                             "Chemistry Station cook time in in-game minutes (default: 300).",
                             "Kochdauer an der Chemiestation in Spielminuten (Standard: 300).");
@@ -457,10 +457,7 @@ namespace BlueSkyMod
                     var lm = Singleton<LoadManager>.Instance;
                     if (lm != null && lm.IsGameLoaded)
                     {
-                        if (IsMultiplayerClient())
-                            PullHostConfigFromLobby();
-                        else
-                            PublishConfigToLobbyIfHost();
+                        SyncLobbyConfig();
 
                         if (!_mmpStationReady && _labRecipe != null)
                             _mmpStationReady = TryInjectSingletonStationCanvas();
@@ -542,10 +539,15 @@ namespace BlueSkyMod
         {
             return
                 $"v{ModVersion} ({BuildVariant})\n" +
-                "- Faster save loads: replaced full Unity heap scans with native NPCRegistry & OwnedProperties lookups.\n" +
-                "- Faster first-load icons: skipped redundant 'none' 3D GPU render and throwaway intermediate sprites.\n" +
-                "- Faster Shirley shop/dead-drop readiness (0.25s poll) and skipped duplicate post-load config passes.\n" +
-                "- Includes all 14 live ModManagerPlus/Phone App settings and Host-only Steam Lobby co-op sync.";
+                "- Supports Schedule I 0.4.9.\n" +
+                "- Fixed co-op sync: host settings now actually reach every player, including late joiners and lobbies opened mid-game.\n" +
+                "- Only the host can change Blue Sky settings; the host's Standard/Instant Unlock variant applies to everyone.\n" +
+                "- Clients can't buy Pure Ephedrine until the host's settings arrive, so prices never mismatch.\n" +
+                "- The host is told when a player has no Blue Sky Mod or a different version.\n" +
+                "- Asking prices stay within the game's $999 cap and follow price and 99.1% Pure bonus changes, also ones made in the main menu.\n" +
+                "- Lab Oven yield is limited to 20: larger batches could never be collected.\n" +
+                "- Uninstall also cleans supplier order messages, reports files it could not clean, and the mod turns back on for restored backups.\n" +
+                "- All players need v1.9.7.";
         }
 
         private static Assembly FindLoadedAssembly(string simpleName)

@@ -12,7 +12,7 @@ namespace BlueSkyMod
 {
     public struct BlueSkyConfigValues : IEquatable<BlueSkyConfigValues>
     {
-        public const string WireVersion = "v1";
+        public const string WireVersion = "v2";
 
         // Default values matching vanilla Blue Sky Mod balance.
         public const float DefaultBlueSkyBasePrice          = 450f;
@@ -37,7 +37,7 @@ namespace BlueSkyMod
         public const float MinEphedrinePrice = 10f,  MaxEphedrinePrice = 2000f;
         public const float MinPurityBonus = 0.0f,    MaxPurityBonus = 5.0f;
         public const int   MinStackLimit = 1,        MaxStackLimit = 200;
-        public const int   MinLabOvenYield = 1,      MaxLabOvenYield = 40;
+        public const int   MinLabOvenYield = 1,      MaxLabOvenYield = 20; // one output slot holds a single 20-stack; more locks the oven
         public const int   MinCookTimeMins = 10,     MaxCookTimeMins = 1440;
         public const float MinAddictiveness = 0.0f,  MaxAddictiveness = 1.0f;
         public const float MinPlayerSpeed = 1.0f,    MaxPlayerSpeed = 3.0f;
@@ -45,6 +45,8 @@ namespace BlueSkyMod
         public const float MinCameraShake = 0.0f,    MaxCameraShake = 1.0f;
         public const float MinVisualIntensity = 0f,  MaxVisualIntensity = 2.0f;
         public const float MinNpcSpeed = 1.0f,       MaxNpcSpeed = 3.0f;
+
+        public const float MaxAskingPrice = 999f; // the game's own cap in ProductManager.SetPrice
 
         public float BlueSkyBasePrice;
         public float BlueSkyPriceMultiplier;
@@ -60,6 +62,7 @@ namespace BlueSkyMod
         public float PlayerCameraShake;
         public float PlayerVisualIntensity;
         public float NpcSpeedMultiplier;
+        public bool  InstantUnlock; // build variant, not a preference
 
         public static BlueSkyConfigValues Defaults => new BlueSkyConfigValues
         {
@@ -82,6 +85,15 @@ namespace BlueSkyMod
         public float EffectiveBlueSkyPrice => MathF.Max(1f, MathF.Round(BlueSkyBasePrice * BlueSkyPriceMultiplier));
         public float EffectiveMixBasePrice => MathF.Max(1f, MathF.Round(BlueSkyMixBasePrice * BlueSkyPriceMultiplier));
 
+        // True when an asking price still sits at the old market value (not set by hand) and has to move to the new one.
+        public static bool FollowsMarket(float asking, float oldMarket, float newMarket, out float newAsking)
+        {
+            newAsking = MathF.Min(newMarket, MaxAskingPrice);
+            bool untouched = MathF.Abs(asking - oldMarket) < 0.5f ||
+                             MathF.Abs(asking - MathF.Min(oldMarket, MaxAskingPrice)) < 0.5f;
+            return untouched && MathF.Abs(asking - newAsking) >= 0.5f;
+        }
+
         public BlueSkyConfigValues Clamped()
         {
             return new BlueSkyConfigValues
@@ -99,7 +111,8 @@ namespace BlueSkyMod
                 PlayerFovBoost          = ClampF(PlayerFovBoost,          MinFovBoost,        MaxFovBoost,        DefaultPlayerFovBoost),
                 PlayerCameraShake       = ClampF(PlayerCameraShake,       MinCameraShake,     MaxCameraShake,     DefaultPlayerCameraShake),
                 PlayerVisualIntensity   = ClampF(PlayerVisualIntensity,   MinVisualIntensity, MaxVisualIntensity, DefaultPlayerVisualIntensity),
-                NpcSpeedMultiplier      = ClampF(NpcSpeedMultiplier,      MinNpcSpeed,        MaxNpcSpeed,        DefaultNpcSpeedMultiplier)
+                NpcSpeedMultiplier      = ClampF(NpcSpeedMultiplier,      MinNpcSpeed,        MaxNpcSpeed,        DefaultNpcSpeedMultiplier),
+                InstantUnlock           = InstantUnlock
             };
         }
 
@@ -122,7 +135,8 @@ namespace BlueSkyMod
                 c.PlayerFovBoost.ToString("G9", inv),
                 c.PlayerCameraShake.ToString("G9", inv),
                 c.PlayerVisualIntensity.ToString("G9", inv),
-                c.NpcSpeedMultiplier.ToString("G9", inv));
+                c.NpcSpeedMultiplier.ToString("G9", inv),
+                c.InstantUnlock ? "1" : "0");
         }
 
         public static bool TryParse(string payload, out BlueSkyConfigValues values)
@@ -131,7 +145,7 @@ namespace BlueSkyMod
             if (string.IsNullOrWhiteSpace(payload)) return false;
 
             string[] parts = payload.Split('|');
-            if (parts.Length != 15 || !string.Equals(parts[0], WireVersion, StringComparison.Ordinal))
+            if (parts.Length != 16 || !string.Equals(parts[0], WireVersion, StringComparison.Ordinal))
                 return false;
 
             var inv = CultureInfo.InvariantCulture;
@@ -149,6 +163,7 @@ namespace BlueSkyMod
             if (!TryParseFiniteFloat(parts[12], inv, out float cameraShake))    return false;
             if (!TryParseFiniteFloat(parts[13], inv, out float visualInt))      return false;
             if (!TryParseFiniteFloat(parts[14], inv, out float npcSpeed))       return false;
+            if (parts[15] != "0" && parts[15] != "1")                         return false;
 
             values = new BlueSkyConfigValues
             {
@@ -165,7 +180,8 @@ namespace BlueSkyMod
                 PlayerFovBoost          = fovBoost,
                 PlayerCameraShake       = cameraShake,
                 PlayerVisualIntensity   = visualInt,
-                NpcSpeedMultiplier      = npcSpeed
+                NpcSpeedMultiplier      = npcSpeed,
+                InstantUnlock           = parts[15] == "1"
             }.Clamped();
 
             return true;
@@ -186,7 +202,8 @@ namespace BlueSkyMod
                 && PlayerFovBoost.Equals(other.PlayerFovBoost)
                 && PlayerCameraShake.Equals(other.PlayerCameraShake)
                 && PlayerVisualIntensity.Equals(other.PlayerVisualIntensity)
-                && NpcSpeedMultiplier.Equals(other.NpcSpeedMultiplier);
+                && NpcSpeedMultiplier.Equals(other.NpcSpeedMultiplier)
+                && InstantUnlock == other.InstantUnlock;
         }
 
         public override bool Equals(object obj) => obj is BlueSkyConfigValues other && Equals(other);
@@ -208,6 +225,7 @@ namespace BlueSkyMod
             hc.Add(PlayerCameraShake);
             hc.Add(PlayerVisualIntensity);
             hc.Add(NpcSpeedMultiplier);
+            hc.Add(InstantUnlock);
             return hc.ToHashCode();
         }
 
