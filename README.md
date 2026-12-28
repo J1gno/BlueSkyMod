@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/nexus_banners/00_banner.jpg" alt="Blue Sky Mod — Heavenly Methamphetamine" width="900" />
+  <img src="assets/banners/00_banner.jpg" alt="Blue Sky Mod — Heavenly Methamphetamine" width="900" />
 </p>
 
 # Blue Sky Mod (Schedule I)
@@ -105,7 +105,7 @@ Quick reference for the main places to customize values, items, visuals, or hook
 │   ├── BlueSkySaveCleaner.Tests.csproj
 │   └── SaveCleanerTests.cs        # Automated tests for save scrubbing, localization & config/lobby codec
 ├── assets/
-│   └── nexus_banners/             # Hero & section banner artwork for the Nexus Mods description
+│   └── banners/                   # Hero & section banner artwork for the README and Nexus Mods page
 ├── Directory.Build.props          # Shared build config & ScheduleIPath resolution
 ├── Directory.Build.props.user.example
 ├── BlueSkyMod.csproj              # Standard build
