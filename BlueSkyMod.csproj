@@ -23,6 +23,7 @@
     <Compile Include="BlueSkyConfigValues.cs" />
     <Compile Include="BlueSkyConfig.cs" />
     <Compile Include="ModManagerPlusCompat.cs" />
+    <EmbeddedResource Include="assets\mmp_icon.png" LogicalName="mmp_icon.png" />
   </ItemGroup>
 
   <ItemGroup>

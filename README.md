@@ -65,7 +65,7 @@ Change them in [ModManagerPlus](https://www.nexusmods.com/schedule1/mods/3416) (
 | Blue Sky Mix Base Price | $340 | 50–5000 | Starting price of mixes made from Blue Sky. |
 | Pure Ephedrine Price | $150 | 10–2000 | What you pay Shirley. |
 | 99.1% Pure Value Bonus | 0.35 | 0–5 | Extra value the effect adds to mixes (0.35 = +35%). |
-| Pure Ephedrine Stack Limit | 50 | 1–200 | How many fit in one inventory slot. |
+| Pure Ephedrine Stack Limit | 20 | 1–20 | How many fit in one inventory slot. |
 | Lab Oven Yield | 10 | 1–20 | Blue Sky Meth per oven batch. |
 | Chemistry Station Cook Time | 300 | 10–1440 | In-game minutes to cook Liquid Meth (Blue). |
 | Blue Sky Addictiveness | 1 | 0–1 | 1 = 100%. |

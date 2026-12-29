@@ -10,7 +10,7 @@ using System.Globalization;
 
 namespace BlueSkyMod
 {
-    public struct BlueSkyConfigValues : IEquatable<BlueSkyConfigValues>
+    public record struct BlueSkyConfigValues
     {
         public const string WireVersion = "v2";
 
@@ -20,7 +20,7 @@ namespace BlueSkyMod
         public const float DefaultBlueSkyMixBasePrice       = 340f;
         public const float DefaultPureEphedrinePrice        = 150f;
         public const float DefaultPurityValueBonus          = 0.35f;
-        public const int   DefaultPureEphedrineStackLimit   = 50;
+        public const int   DefaultPureEphedrineStackLimit   = 20;
         public const int   DefaultLabOvenYield              = 10;
         public const int   DefaultCookTimeMinutes           = 300;
         public const float DefaultBlueSkyAddictiveness      = 1.0f;
@@ -36,7 +36,7 @@ namespace BlueSkyMod
         public const float MinPriceMult = 0.1f,      MaxPriceMult = 10.0f;
         public const float MinEphedrinePrice = 10f,  MaxEphedrinePrice = 2000f;
         public const float MinPurityBonus = 0.0f,    MaxPurityBonus = 5.0f;
-        public const int   MinStackLimit = 1,        MaxStackLimit = 200;
+        public const int   MinStackLimit = 1,        MaxStackLimit = 20; // the game's normal stack size
         public const int   MinLabOvenYield = 1,      MaxLabOvenYield = 20; // one output slot holds a single 20-stack; more locks the oven
         public const int   MinCookTimeMins = 10,     MaxCookTimeMins = 1440;
         public const float MinAddictiveness = 0.0f,  MaxAddictiveness = 1.0f;
@@ -186,51 +186,6 @@ namespace BlueSkyMod
 
             return true;
         }
-
-        public bool Equals(BlueSkyConfigValues other)
-        {
-            return BlueSkyBasePrice.Equals(other.BlueSkyBasePrice)
-                && BlueSkyPriceMultiplier.Equals(other.BlueSkyPriceMultiplier)
-                && BlueSkyMixBasePrice.Equals(other.BlueSkyMixBasePrice)
-                && PureEphedrinePrice.Equals(other.PureEphedrinePrice)
-                && PurityValueBonus.Equals(other.PurityValueBonus)
-                && PureEphedrineStackLimit == other.PureEphedrineStackLimit
-                && LabOvenYield == other.LabOvenYield
-                && CookTimeMinutes == other.CookTimeMinutes
-                && BlueSkyAddictiveness.Equals(other.BlueSkyAddictiveness)
-                && PlayerSpeedMultiplier.Equals(other.PlayerSpeedMultiplier)
-                && PlayerFovBoost.Equals(other.PlayerFovBoost)
-                && PlayerCameraShake.Equals(other.PlayerCameraShake)
-                && PlayerVisualIntensity.Equals(other.PlayerVisualIntensity)
-                && NpcSpeedMultiplier.Equals(other.NpcSpeedMultiplier)
-                && InstantUnlock == other.InstantUnlock;
-        }
-
-        public override bool Equals(object obj) => obj is BlueSkyConfigValues other && Equals(other);
-
-        public override int GetHashCode()
-        {
-            var hc = new HashCode();
-            hc.Add(BlueSkyBasePrice);
-            hc.Add(BlueSkyPriceMultiplier);
-            hc.Add(BlueSkyMixBasePrice);
-            hc.Add(PureEphedrinePrice);
-            hc.Add(PurityValueBonus);
-            hc.Add(PureEphedrineStackLimit);
-            hc.Add(LabOvenYield);
-            hc.Add(CookTimeMinutes);
-            hc.Add(BlueSkyAddictiveness);
-            hc.Add(PlayerSpeedMultiplier);
-            hc.Add(PlayerFovBoost);
-            hc.Add(PlayerCameraShake);
-            hc.Add(PlayerVisualIntensity);
-            hc.Add(NpcSpeedMultiplier);
-            hc.Add(InstantUnlock);
-            return hc.ToHashCode();
-        }
-
-        public static bool operator ==(BlueSkyConfigValues a, BlueSkyConfigValues b) => a.Equals(b);
-        public static bool operator !=(BlueSkyConfigValues a, BlueSkyConfigValues b) => !a.Equals(b);
 
         private static bool TryParseFiniteFloat(string s, CultureInfo inv, out float value)
         {

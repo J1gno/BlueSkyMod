@@ -12,7 +12,6 @@
 using System;
 using System.IO;
 using System.Reflection;
-using System.Text;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.Persistence;
 using Il2CppScheduleOne.Product;
@@ -35,7 +34,6 @@ namespace BlueSkyMod
         private static MethodInfo _mmpNotifyMethod;
         private static MethodInfo _mmpFeatureReportMethod;
         private static PropertyInfo _mmpActionBusyProp;
-        private static byte[] _mmpCrystalIconPng;
 
         private static bool _mmpShopsReady;
         private static bool _mmpStationReady;
@@ -213,8 +211,8 @@ namespace BlueSkyMod
                             "Nur für Host / Einzelspieler. Synchronisiert live an Koop-Clients (für beitretende Clients gesperrt).");
 
                         AddMmpLiveSetting(production, "ephedrine_stack", _prefPureEphedrineStackLimit, appliesLive, canEditConfig,
-                            "Maximum stack size for Pure Ephedrine (default: 50).",
-                            "Maximale Stapelgröße für Reines Ephedrin (Standard: 50).");
+                            "Maximum stack size for Pure Ephedrine (default and max: 20). Use up bigger stacks before lowering it: they block picking up more.",
+                            "Maximale Stapelgröße für Reines Ephedrin (Standard und Maximum: 20). Größere Stapel vor dem Senken aufbrauchen: Sie blockieren das Aufheben.");
                         AddMmpLiveSetting(production, "lab_oven_yield", _prefLabOvenYield, appliesLive, canEditConfig,
                             "Number of Blue Sky crystals produced per Lab Oven cook (default: 10, max: 20).",
                             "Anzahl produzierter Blue-Sky-Kristalle pro Laborofen-Durchgang (Standard: 10, max. 20).");
@@ -603,157 +601,12 @@ namespace BlueSkyMod
             return null;
         }
 
-        // Generates a clean 32x32 icy-blue Blue Sky crystal PNG icon in pure C# (no Unity Texture2D/ImageConversion needed).
         private static byte[] GetMmpIconPng()
         {
-            if (_mmpCrystalIconPng != null) return _mmpCrystalIconPng;
-
-            const int w = 32;
-            const int h = 32;
-            byte[] raw = new byte[h * (1 + w * 4)];
-
-            for (int y = 0; y < h; y++)
-            {
-                int rowStart = y * (1 + w * 4);
-                raw[rowStart] = 0; // PNG filter type 0 (None)
-                float ny = (y - 15.5f) / 14f;
-
-                for (int x = 0; x < w; x++)
-                {
-                    float nx = (x - 15.5f) / 14f;
-                    // Slanted faceted crystal diamond silhouette.
-                    float u = nx * 0.86f + ny * 0.50f;
-                    float v = -nx * 0.50f + ny * 0.86f;
-                    float dist = Math.Abs(u) * 1.65f + Math.Abs(v) * 0.92f;
-
-                    int px = rowStart + 1 + x * 4;
-                    if (dist > 1.02f)
-                    {
-                        raw[px] = raw[px + 1] = raw[px + 2] = raw[px + 3] = 0;
-                        continue;
-                    }
-
-                    float alpha = dist > 0.92f ? (1.02f - dist) / 0.10f : 1f;
-                    // Facet shading: bright icy highlight on upper-left facet, deeper cyan on lower-right.
-                    float shade = u < 0f
-                        ? (v < 0f ? 1.15f : 0.95f)
-                        : (v < 0f ? 0.85f : 0.68f);
-                    if (dist < 0.35f) shade += 0.12f;
-
-                    byte r = (byte)Math.Clamp((int)(110f * shade), 0, 255);
-                    byte g = (byte)Math.Clamp((int)(205f * shade), 0, 255);
-                    byte b = (byte)Math.Clamp((int)(248f * shade), 0, 255);
-                    byte a = (byte)Math.Clamp((int)(alpha * 255f), 0, 255);
-
-                    raw[px]     = r;
-                    raw[px + 1] = g;
-                    raw[px + 2] = b;
-                    raw[px + 3] = a;
-                }
-            }
-
-            _mmpCrystalIconPng = EncodeUncompressedPng(w, h, raw);
-            return _mmpCrystalIconPng;
-        }
-
-        private static byte[] EncodeUncompressedPng(int width, int height, byte[] scanlines)
-        {
+            using var stream = typeof(Main).Assembly.GetManifestResourceStream("mmp_icon.png");
             using var ms = new MemoryStream();
-            // PNG signature
-            ms.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, 0, 8);
-
-            // IHDR
-            byte[] ihdr = new byte[13];
-            WriteBE32(ihdr, 0, width);
-            WriteBE32(ihdr, 4, height);
-            ihdr[8] = 8; // bit depth
-            ihdr[9] = 6; // RGBA
-            WritePngChunk(ms, "IHDR", ihdr);
-
-            // IDAT (zlib header + single uncompressed DEFLATE stored block + Adler-32)
-            using (var z = new MemoryStream())
-            {
-                z.WriteByte(0x78);
-                z.WriteByte(0x01);
-                int pos = 0;
-                while (pos < scanlines.Length)
-                {
-                    int blockLen = Math.Min(65535, scanlines.Length - pos);
-                    bool final = (pos + blockLen) >= scanlines.Length;
-                    z.WriteByte((byte)(final ? 0x01 : 0x00));
-                    z.WriteByte((byte)(blockLen & 0xFF));
-                    z.WriteByte((byte)((blockLen >> 8) & 0xFF));
-                    int nlen = ~blockLen & 0xFFFF;
-                    z.WriteByte((byte)(nlen & 0xFF));
-                    z.WriteByte((byte)((nlen >> 8) & 0xFF));
-                    z.Write(scanlines, pos, blockLen);
-                    pos += blockLen;
-                }
-
-                uint adler = ComputeAdler32(scanlines);
-                byte[] ab = new byte[4];
-                WriteBE32(ab, 0, (int)adler);
-                z.Write(ab, 0, 4);
-                WritePngChunk(ms, "IDAT", z.ToArray());
-            }
-
-            WritePngChunk(ms, "IEND", Array.Empty<byte>());
+            stream.CopyTo(ms);
             return ms.ToArray();
-        }
-
-        private static void WritePngChunk(MemoryStream ms, string type, byte[] data)
-        {
-            byte[] len = new byte[4];
-            WriteBE32(len, 0, data.Length);
-            ms.Write(len, 0, 4);
-
-            byte[] typeBytes = Encoding.ASCII.GetBytes(type);
-            ms.Write(typeBytes, 0, 4);
-            if (data.Length > 0)
-                ms.Write(data, 0, data.Length);
-
-            uint crc = ComputeCrc32(typeBytes, data);
-            byte[] crcBytes = new byte[4];
-            WriteBE32(crcBytes, 0, (int)crc);
-            ms.Write(crcBytes, 0, 4);
-        }
-
-        private static void WriteBE32(byte[] buf, int offset, int val)
-        {
-            buf[offset]     = (byte)((val >> 24) & 0xFF);
-            buf[offset + 1] = (byte)((val >> 16) & 0xFF);
-            buf[offset + 2] = (byte)((val >> 8) & 0xFF);
-            buf[offset + 3] = (byte)(val & 0xFF);
-        }
-
-        private static uint ComputeAdler32(byte[] data)
-        {
-            uint a = 1, b = 0;
-            for (int i = 0; i < data.Length; i++)
-            {
-                a = (a + data[i]) % 65521;
-                b = (b + a) % 65521;
-            }
-            return (b << 16) | a;
-        }
-
-        private static uint ComputeCrc32(byte[] typeBytes, byte[] data)
-        {
-            uint crc = 0xFFFFFFFFu;
-            crc = UpdateCrc32(crc, typeBytes);
-            crc = UpdateCrc32(crc, data);
-            return crc ^ 0xFFFFFFFFu;
-        }
-
-        private static uint UpdateCrc32(uint crc, byte[] bytes)
-        {
-            for (int i = 0; i < bytes.Length; i++)
-            {
-                crc ^= bytes[i];
-                for (int k = 0; k < 8; k++)
-                    crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : (crc >> 1);
-            }
-            return crc;
         }
     }
 }

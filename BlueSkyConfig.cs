@@ -134,7 +134,7 @@ namespace BlueSkyMod
             _prefPureEphedrineStackLimit = CreateConfigEntry(
                 "PureEphedrineStackLimit", BlueSkyConfigValues.DefaultPureEphedrineStackLimit,
                 "Pure Ephedrine Stack Limit",
-                "Maximum number of Pure Ephedrine units per inventory stack.",
+                "Maximum number of Pure Ephedrine units per inventory stack (max 20, like other items). Use up bigger stacks before lowering it: they block picking up more.",
                 BlueSkyConfigValues.MinStackLimit, BlueSkyConfigValues.MaxStackLimit);
 
             _prefLabOvenYield = CreateConfigEntry(
@@ -299,9 +299,11 @@ namespace BlueSkyMod
 
         private static bool IsMultiplayerClient()
         {
-            if (_joiningAsClient) return true;
             try
             {
+                // A failed join never leaves the menu, so the flag only counts while the game is still loading.
+                if (_joiningAsClient && Singleton<LoadManager>.Instance?.IsLoading == true) return true;
+
                 if (NetworkSingleton<ProductManager>.InstanceExists)
                 {
                     var pm = NetworkSingleton<ProductManager>.Instance;
@@ -374,7 +376,7 @@ namespace BlueSkyMod
                                 for (int i = 0; i < allProducts.Count; i++)
                                 {
                                     var prod = allProducts[i];
-                                    if (prod == null || prod == BlueSky || !HasBlueSkyEffectOnProduct(prod)) continue;
+                                    if (prod == null || prod == BlueSky || !DefinitionHasBlueSkyEffect(prod)) continue;
 
                                     // The purity bonus is part of a mix's value, so its old value needs the old bonus.
                                     float prevMixMarket = 0f;
@@ -491,19 +493,6 @@ namespace BlueSkyMod
             }
         }
 
-        private static bool HasBlueSkyEffectOnProduct(ProductDefinition prod)
-        {
-            var props = prod?.Properties;
-            if (props == null) return false;
-            for (int i = 0; i < props.Count; i++)
-            {
-                var e = props[i];
-                if (e != null && string.Equals(e.ID, BlueSkyIds.BlueSkyEffect, StringComparison.OrdinalIgnoreCase))
-                    return true;
-            }
-            return false;
-        }
-
         private static void RefreshProductsAppDetailIfViewingBlueSky()
         {
             try
@@ -512,7 +501,7 @@ namespace BlueSkyMod
                 var app = PlayerSingleton<ProductManagerApp>.Instance;
                 var panel = app?.DetailPanel;
                 var active = panel?.ActiveProduct;
-                if (active != null && (active == BlueSky || HasBlueSkyEffectOnProduct(active)))
+                if (active != null && DefinitionHasBlueSkyEffect(active))
                     panel.SetActiveProduct(active);
             }
             catch { }

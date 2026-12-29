@@ -277,73 +277,6 @@ namespace BlueSkyMod
                         if (!allPackagingsCached)
                             _cachedBlueSkyIcons.Clear();
                     }
-                    else
-                    {
-                        // Defensive fallback if a future game update changes ProductIconManager.Packaging.
-                        iconManager.GenerateRuntimeIcons(BlueSkyIds.BlueSky);
-                        var runtimeIcons = iconManager._runtimeIcons;
-                        _cachedBlueSkyIcons.Clear();
-                        bool allPackagingsCached = true;
-                        for (int i = 0; i < iconsList.Count; i++)
-                        {
-                            var pIcon = iconsList[i];
-                            if (pIcon == null || pIcon.ProductID != BlueSkyIds.BlueSky) continue;
-
-                            if (string.Equals(pIcon.PackagingID, "none", StringComparison.OrdinalIgnoreCase))
-                            {
-                                if (BlueSky.Icon != null)
-                                {
-                                    ReplaceRuntimeProductIcon(pIcon, BlueSky.Icon, runtimeIcons);
-                                    _cachedBlueSkyIcons.Add((pIcon.PackagingID, BlueSky.Icon));
-                                }
-                                else
-                                {
-                                    allPackagingsCached = false;
-                                }
-                                continue;
-                            }
-
-                            string cacheKey = $"bluesky_pkg_mask|{pIcon.PackagingID}|{CyanCrystalColor.r},{CyanCrystalColor.g},{CyanCrystalColor.b}";
-                            if (_tintCache.TryGetValue(cacheKey, out Sprite cachedPkg) && cachedPkg != null)
-                            {
-                                ReplaceRuntimeProductIcon(pIcon, cachedPkg, runtimeIcons);
-                                _cachedBlueSkyIcons.Add((pIcon.PackagingID, cachedPkg));
-                                continue;
-                            }
-
-                            Texture2D vanillaTex = null;
-                            try
-                            {
-                                vanillaTex = iconManager.GenerateRuntimeProductTexture(pm.DefaultMeth.ID, pIcon.PackagingID);
-                                if (vanillaTex != null && pIcon.Icon != null)
-                                {
-                                    Sprite masked = TintPackagedCrystalOnly(vanillaTex, pIcon.Icon, CyanCrystalColor, cacheKey);
-                                    ReplaceRuntimeProductIcon(pIcon, masked, runtimeIcons);
-                                    if (masked != null)
-                                        _cachedBlueSkyIcons.Add((pIcon.PackagingID, masked));
-                                    else
-                                        allPackagingsCached = false;
-                                }
-                                else
-                                {
-                                    allPackagingsCached = false;
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                allPackagingsCached = false;
-                                LogWarnOnce("pkg-mask-" + pIcon.PackagingID, $"Matching crystal tint for '{pIcon.PackagingID}' failed: {ex.Message}");
-                            }
-                            finally
-                            {
-                                if (vanillaTex != null)
-                                    UnityEngine.Object.Destroy(vanillaTex);
-                            }
-                        }
-
-                        if (!allPackagingsCached)
-                            _cachedBlueSkyIcons.Clear();
-                    }
                 }
 
                 int addedNative = iconsList.Count - beforeCount;
@@ -438,24 +371,6 @@ namespace BlueSkyMod
             return true;
         }
 
-        private static void ReplaceRuntimeProductIcon(ProductIconManager.ProductIcon pIcon, Sprite replacement, List<ProductIconManager.ProductIcon> runtimeIcons)
-        {
-            if (pIcon == null || replacement == null) return;
-            Sprite oldSprite = pIcon.Icon;
-            if (oldSprite == replacement) return;
-
-            pIcon.Icon = replacement;
-            runtimeIcons?.Remove(pIcon);
-
-            if (oldSprite != null && oldSprite != BlueSky?.Icon)
-            {
-                Texture2D oldTex = oldSprite.texture;
-                if (oldTex != null && oldTex != replacement.texture)
-                    UnityEngine.Object.Destroy(oldTex);
-                UnityEngine.Object.Destroy(oldSprite);
-            }
-        }
-
         private static Color32[] ReadTexturePixels(Texture2D srcTex)
         {
             if (srcTex == null) return null;
@@ -508,51 +423,6 @@ namespace BlueSkyMod
 
                 Rect rect = new Rect(0f, 0f, newTex.width, newTex.height);
                 Sprite sprite = Sprite.Create(newTex, rect, new Vector2(0.5f, 0.5f), 100f);
-                sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
-                _tintCache[cacheKey] = sprite;
-                return sprite;
-            }
-            catch
-            {
-                UnityEngine.Object.Destroy(newTex);
-                throw;
-            }
-        }
-
-        private static Sprite TintPackagedCrystalOnly(Texture2D vanillaTex, Sprite blueSprite, Color32 tint, string cacheKey)
-        {
-            if (vanillaTex == null || blueSprite == null || blueSprite.texture == null)
-                return blueSprite;
-
-            if (_tintCache.TryGetValue(cacheKey, out Sprite cached) && cached != null)
-                return cached;
-
-            Texture2D blueTex = blueSprite.texture;
-            if (vanillaTex.width != blueTex.width || vanillaTex.height != blueTex.height)
-                return blueSprite;
-
-            Color32[] vPixels = ReadTexturePixels(vanillaTex);
-            Color32[] bPixels = ReadTexturePixels(blueTex);
-            if (vPixels == null || bPixels == null || vPixels.Length != bPixels.Length)
-                return blueSprite;
-
-            ApplyCrystalMaskDiff(vPixels, bPixels, tint);
-
-            Texture2D newTex = new Texture2D(vanillaTex.width, vanillaTex.height, TextureFormat.RGBA32, false)
-            {
-                hideFlags = HideFlags.DontUnloadUnusedAsset
-            };
-            try
-            {
-                newTex.SetPixels32(vPixels);
-                newTex.Apply(false, true);
-
-                Rect rect = blueSprite.rect;
-                Vector2 normalizedPivot = new Vector2(
-                    rect.width  > 0f ? blueSprite.pivot.x / rect.width  : 0.5f,
-                    rect.height > 0f ? blueSprite.pivot.y / rect.height : 0.5f);
-
-                Sprite sprite = Sprite.Create(newTex, rect, normalizedPivot, blueSprite.pixelsPerUnit);
                 sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
                 _tintCache[cacheKey] = sprite;
                 return sprite;

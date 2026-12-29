@@ -205,9 +205,10 @@ namespace BlueSkyMod
             // Custom '99.1% Pure' player & NPC consumption effects.
             TryPatch(typeof(ProductItemInstance), "ApplyEffectsToPlayer", new[] { typeof(Player) }, null, new HarmonyMethod(typeof(Player_ApplyEffects_Patch), "Postfix"));
             TryPatch(typeof(ProductItemInstance), "ClearEffectsFromPlayer", new[] { typeof(Player) }, null, new HarmonyMethod(typeof(Player_ClearEffects_Patch), "Postfix"));
-            TryPatch(typeof(ProductItemInstance), "ApplyEffectsToNPC", new[] { typeof(S1Npc) },
-                new HarmonyMethod(typeof(Npc_ApplyEffects_Patch), "Prefix"),
-                new HarmonyMethod(typeof(Npc_ApplyEffects_Patch), "Postfix"));
+            // Each drug sets its own eye color before calling the base method, so clear the old look ahead of that.
+            foreach (var drugType in new[] { typeof(MethInstance), typeof(WeedInstance), typeof(CocaineInstance), typeof(ShroomInstance) })
+                TryPatch(drugType, "ApplyEffectsToNPC", new[] { typeof(S1Npc) }, new HarmonyMethod(typeof(Npc_ApplyEffects_Patch), "Prefix"), null);
+            TryPatch(typeof(ProductItemInstance), "ApplyEffectsToNPC", new[] { typeof(S1Npc) }, null, new HarmonyMethod(typeof(Npc_ApplyEffects_Patch), "Postfix"));
             TryPatch(typeof(ProductItemInstance), "ClearEffectsFromNPC", new[] { typeof(S1Npc) }, null, new HarmonyMethod(typeof(Npc_ClearEffects_Patch), "Postfix"));
 
             PatchCookOperationSafetyNet();
@@ -391,7 +392,6 @@ namespace BlueSkyMod
                 SyncLobbyConfig();
                 if (!_definitionsReady)
                     EnsureCoreDefinitionsCreated(false);
-                TryDiscoverExistingBlueSky(NetworkSingleton<ProductManager>.Instance);
 
                 elapsed = 0f;
                 while (!IconManagerReady())

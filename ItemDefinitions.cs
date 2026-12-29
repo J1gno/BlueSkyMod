@@ -34,9 +34,7 @@ using Il2CppScheduleOne.NPCs;
 using Il2CppScheduleOne.NPCs.Framework;
 using Il2CppScheduleOne.PlayerScripts;
 using Il2CppScheduleOne.Product;
-using Il2CppScheduleOne.Property;
 using Il2CppScheduleOne.StationFramework;
-using Il2CppScheduleOne.Storage;
 using Il2CppScheduleOne.Tools;
 using Il2CppScheduleOne.UI.Phone;
 using Il2CppScheduleOne.UI.Phone.Delivery;
@@ -1141,144 +1139,6 @@ namespace BlueSkyMod
                 pm.DiscoverProduct(BlueSky.ID);
         }
 
-        // Backfills Products App discovery on existing v1.9.1 saves that already hold Blue Sky or a derived mix.
-        private static void TryDiscoverExistingBlueSky(ProductManager pm)
-        {
-            if (_suppressInjectionThisLoad || pm == null || BlueSky == null) return;
-            if (!pm.IsServerInitialized && pm.IsClientInitialized) return;
-
-            try
-            {
-                var discovered = ProductManager.DiscoveredProducts;
-                if (discovered != null && discovered.Contains(BlueSky)) return;
-
-                bool found = false;
-                if (discovered != null)
-                {
-                    for (int i = 0; i < discovered.Count; i++)
-                    {
-                        if (DefinitionHasBlueSkyEffect(discovered[i]))
-                        {
-                            found = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (!found)
-                {
-                    var hotbar = PlayerSingleton<PlayerInventory>.Instance?.hotbarSlots;
-                    if (hotbar != null)
-                    {
-                        for (int i = 0; i < hotbar.Count; i++)
-                        {
-                            if (string.Equals(GetItemInstanceId(hotbar[i]?.ItemInstance), BlueSkyIds.BlueSky, StringComparison.OrdinalIgnoreCase))
-                            {
-                                found = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                bool canOwnBlueSkyInWorld = true;
-                if (!found && PristinePseudo != null && PristinePseudo.RequiresLevelToPurchase)
-                {
-                    var levelManager = NetworkSingleton<LevelManager>.Instance;
-                    if (levelManager != null && levelManager.GetFullRank() < PristinePseudo.RequiredRank)
-                        canOwnBlueSkyInWorld = false;
-                }
-
-                if (!found && canOwnBlueSkyInWorld)
-                {
-                    var ownedProps = Property.OwnedProperties;
-                    if (ownedProps != null && ownedProps.Count > 0)
-                    {
-                        for (int i = 0; i < ownedProps.Count && !found; i++)
-                        {
-                            var container = ownedProps[i]?.Container;
-                            if (container == null) continue;
-                            var storages = container.GetComponentsInChildren<StorageEntity>(true);
-                            if (storages == null) continue;
-                            for (int j = 0; j < storages.Length; j++)
-                            {
-                                var s = storages[j];
-                                if (s != null && SlotsContainItem(s.ItemSlots, BlueSkyIds.BlueSky))
-                                {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        var storages = FindAllLoadedObjects<StorageEntity>();
-                        for (int i = 0; i < storages.Length; i++)
-                        {
-                            var s = storages[i];
-                            if (s != null && s.gameObject.scene.IsValid() && SlotsContainItem(s.ItemSlots, BlueSkyIds.BlueSky))
-                            {
-                                found = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (!found && canOwnBlueSkyInWorld)
-                {
-                    var npcRegistry = NPCManager.NPCRegistry;
-                    if (npcRegistry != null && npcRegistry.Count > 0)
-                    {
-                        for (int i = 0; i < npcRegistry.Count; i++)
-                        {
-                            if (TryCast(npcRegistry[i], out Dealer d) && SlotsContainItem(d.ItemSlots, BlueSkyIds.BlueSky))
-                            {
-                                found = true;
-                                break;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        var dealers = FindAllLoadedObjects<Dealer>();
-                        for (int i = 0; i < dealers.Length; i++)
-                        {
-                            var d = dealers[i];
-                            if (d != null && d.gameObject.scene.IsValid() && SlotsContainItem(d.ItemSlots, BlueSkyIds.BlueSky))
-                            {
-                                found = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (found)
-                {
-                    AddToProductLists(pm, BlueSky);
-                    DiscoverBlueSky(pm);
-                    LogMsg("Discovered Blue Sky Meth from existing save data.");
-                }
-            }
-            catch (Exception ex)
-            {
-                LogWarnOnce("discover-existing", $"Checking existing save for Blue Sky discovery failed: {ex.Message}");
-            }
-        }
-
-        private static bool SlotsContainItem(List<ItemSlot> slots, string itemId)
-        {
-            if (slots == null) return false;
-            for (int i = 0; i < slots.Count; i++)
-            {
-                if (string.Equals(GetItemInstanceId(slots[i]?.ItemInstance), itemId, StringComparison.OrdinalIgnoreCase))
-                    return true;
-            }
-            return false;
-        }
-
         public static class Player_ApplyEffects_Patch
         {
             public static void Postfix(ProductItemInstance __instance, Player __0)
@@ -1315,7 +1175,7 @@ namespace BlueSkyMod
 
         public static class Npc_ApplyEffects_Patch
         {
-            public static void Prefix(ProductItemInstance __instance, S1Npc __0)
+            public static void Prefix(S1Npc __0)
             {
                 if (_suppressInjectionThisLoad || __0 == null || _blueSkyAffectedNpcIds.Count == 0) return;
                 try

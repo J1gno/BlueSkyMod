@@ -33,6 +33,7 @@ internal static class SaveCleanerTests
         Run("ConfigValuesClampingAndLobbyWireRoundTrip", TestConfigValuesClampingAndLobbyWireRoundTrip);
         Run("AskingPriceFollowsMarketWithinGameCap", TestAskingPriceFollowsMarketWithinGameCap);
         Run("SkippedFilesAreCountedAndCleanedSavesRecognised", TestSkippedFilesAreCountedAndCleanedSavesRecognised);
+        Run("OneBlockedFileDoesNotStopCleanup", TestOneBlockedFileDoesNotStopCleanup);
 
         Console.WriteLine($"SaveCleanerTests: {_passed} passed, {_failed} failed.");
         return _failed == 0 ? 0 : 1;
@@ -982,7 +983,7 @@ internal static class SaveCleanerTests
             BlueSkyMixBasePrice     = 400f,
             PureEphedrinePrice      = 225f,
             PurityValueBonus        = 0.5f,
-            PureEphedrineStackLimit = 100,
+            PureEphedrineStackLimit = 15,
             LabOvenYield            = 15,
             CookTimeMinutes         = 180,
             BlueSkyAddictiveness    = 0.85f,
@@ -1027,6 +1028,9 @@ internal static class SaveCleanerTests
         Assert(extreme.BlueSkyMixBasePrice == BlueSkyConfigValues.MinBasePrice, "Mix base price should clamp to min.");
         Assert(extreme.PureEphedrinePrice == BlueSkyConfigValues.DefaultPureEphedrinePrice, "Infinity ephedrine price should fall back to default.");
         Assert(extreme.PureEphedrineStackLimit == BlueSkyConfigValues.MinStackLimit, "Stack limit should clamp to min.");
+        var oldSettings = defaults;
+        oldSettings.PureEphedrineStackLimit = 50;
+        Assert(defaults.PureEphedrineStackLimit == 20 && oldSettings.Clamped().PureEphedrineStackLimit == 20, "Pure Ephedrine must never stack past the game's 20, even with an old saved setting of 50.");
         Assert(extreme.LabOvenYield == BlueSkyConfigValues.MaxLabOvenYield, "Lab oven yield should clamp to max.");
         Assert(extreme.CookTimeMinutes == BlueSkyConfigValues.MinCookTimeMins, "Cook time should clamp to min.");
         Assert(extreme.BlueSkyAddictiveness == BlueSkyConfigValues.MaxAddictiveness, "Addictiveness should clamp to max.");
@@ -1097,6 +1101,37 @@ internal static class SaveCleanerTests
         finally
         {
             if (Directory.Exists(saveDir)) Directory.Delete(saveDir, true);
+        }
+    }
+
+    private static void TestOneBlockedFileDoesNotStopCleanup()
+    {
+        string saveDir = CreateTempDir();
+        string readOnly = Path.Combine(saveDir, "B.json");
+        string malformed = Path.Combine(saveDir, "C.json");
+        try
+        {
+            var filter = new JObject { ["FilterItemIDs"] = new JArray("pseudo_pristine", "acid") };
+            WriteJson(Path.Combine(saveDir, "A.json"), filter);
+            WriteJson(readOnly, filter);
+            WriteJson(malformed, new JObject { ["DataType"] = "LabOvenData", ["CurrentProductID"] = new JObject { ["ID"] = "meth_bluesky" } });
+            WriteJson(Path.Combine(saveDir, "D.json"), filter);
+            File.SetAttributes(readOnly, FileAttributes.ReadOnly);
+
+            var warnings = new List<string>();
+            var stats = BlueSkySaveCleaner.ScrubSaveFolder(saveDir, warnings.Add);
+
+            Assert(ReadJson(Path.Combine(saveDir, "A.json"))["FilterItemIDs"].Count() == 1, "File before the blocked one should be cleaned.");
+            Assert(ReadJson(Path.Combine(saveDir, "D.json"))["FilterItemIDs"].Count() == 1, "File after the blocked one should be cleaned.");
+            Assert(stats.FilesModified == 2 && stats.FilesSkipped == 2, $"Expected 2 modified and 2 skipped files, got {stats.FilesModified} and {stats.FilesSkipped}.");
+            Assert(warnings.Any(w => w.Contains("B.json")) && warnings.Any(w => w.Contains("C.json")), "Every skipped file should be named in a warning.");
+            Assert(JToken.DeepEquals(ReadJson(readOnly), filter), "The blocked file should keep its original content.");
+            Assert(Directory.GetFiles(saveDir, "*.tmp").Length == 0, "No temporary file should stay behind.");
+        }
+        finally
+        {
+            if (File.Exists(readOnly)) File.SetAttributes(readOnly, FileAttributes.Normal);
+            Directory.Delete(saveDir, true);
         }
     }
 }

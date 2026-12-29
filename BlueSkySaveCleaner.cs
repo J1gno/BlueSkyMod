@@ -227,79 +227,86 @@ namespace BlueSkyMod
                     continue;
                 }
 
-                string rootType = root["DataType"]?.Type == JTokenType.String ? root["DataType"].Value<string>() : null;
-                string rootId = root["ID"]?.Type == JTokenType.String ? root["ID"].Value<string>() : null;
-                if (rootType != null && rootType.EndsWith("ProductData", StringComparison.Ordinal) &&
-                    !string.IsNullOrEmpty(rootId) && IsModItemId(rootId, ctx))
+                try
                 {
-                    try
+                    string rootType = root["DataType"]?.Type == JTokenType.String ? root["DataType"].Value<string>() : null;
+                    string rootId = root["ID"]?.Type == JTokenType.String ? root["ID"].Value<string>() : null;
+                    if (rootType != null && rootType.EndsWith("ProductData", StringComparison.Ordinal) &&
+                        !string.IsNullOrEmpty(rootId) && IsModItemId(rootId, ctx))
                     {
-                        File.Delete(path);
-                        stats.ProductEntriesRemoved++;
-                        stats.FilesModified++;
-                    }
-                    catch (Exception ex)
-                    {
-                        Skip(path, $"Could not remove derived product file '{path}': {ex.Message}");
-                    }
-                    continue;
-                }
-
-                if (rootType == "ContractData" &&
-                    root["ProductList"] is JObject rootPl && rootPl["entries"] is JArray rootContractEntries)
-                {
-                    bool removedContractEntry = false;
-                    for (int j = rootContractEntries.Count - 1; j >= 0; j--)
-                    {
-                        if (rootContractEntries[j] is JObject entry && IsModItemId(entry["ProductID"]?.Value<string>(), ctx))
+                        try
                         {
-                            rootContractEntries.RemoveAt(j);
-                            removedContractEntry = true;
+                            File.Delete(path);
+                            stats.ProductEntriesRemoved++;
+                            stats.FilesModified++;
                         }
-                    }
-
-                    if (removedContractEntry)
-                    {
-                        stats.ContractsCleared++;
-                        if (rootContractEntries.Count == 0)
+                        catch (Exception ex)
                         {
-                            string guid = root["GUID"]?.Type == JTokenType.String ? root["GUID"].Value<string>() : null;
-                            if (!string.IsNullOrEmpty(guid) && ctx.DeletedContractGuids.Add(guid))
-                                ctx.ScanTokens.Add(guid);
-                            try
-                            {
-                                File.Delete(path);
-                                stats.FilesModified++;
-                            }
-                            catch (Exception ex)
-                            {
-                                Skip(path, $"Could not remove legacy contract file '{path}': {ex.Message}");
-                            }
-                            continue;
+                            Skip(path, $"Could not remove derived product file '{path}': {ex.Message}");
                         }
-
-                        ScrubObject(root, stats, ctx);
-                        WriteJsonAtomically(path, root, raw);
-                        stats.FilesModified++;
                         continue;
                     }
+
+                    if (rootType == "ContractData" &&
+                        root["ProductList"] is JObject rootPl && rootPl["entries"] is JArray rootContractEntries)
+                    {
+                        bool removedContractEntry = false;
+                        for (int j = rootContractEntries.Count - 1; j >= 0; j--)
+                        {
+                            if (rootContractEntries[j] is JObject entry && IsModItemId(entry["ProductID"]?.Value<string>(), ctx))
+                            {
+                                rootContractEntries.RemoveAt(j);
+                                removedContractEntry = true;
+                            }
+                        }
+
+                        if (removedContractEntry)
+                        {
+                            stats.ContractsCleared++;
+                            if (rootContractEntries.Count == 0)
+                            {
+                                string guid = root["GUID"]?.Type == JTokenType.String ? root["GUID"].Value<string>() : null;
+                                if (!string.IsNullOrEmpty(guid) && ctx.DeletedContractGuids.Add(guid))
+                                    ctx.ScanTokens.Add(guid);
+                                try
+                                {
+                                    File.Delete(path);
+                                    stats.FilesModified++;
+                                }
+                                catch (Exception ex)
+                                {
+                                    Skip(path, $"Could not remove legacy contract file '{path}': {ex.Message}");
+                                }
+                                continue;
+                            }
+
+                            ScrubObject(root, stats, ctx);
+                            WriteJsonAtomically(path, root, raw);
+                            stats.FilesModified++;
+                            continue;
+                        }
+                    }
+
+                    bool hadCustomerOffer = rootType == "CustomerData" &&
+                        root["IsContractOffered"]?.Type == JTokenType.Boolean &&
+                        root["IsContractOffered"].Value<bool>();
+
+                    bool changed = ScrubObject(root, stats, ctx);
+                    if (!changed) continue;
+
+                    WriteJsonAtomically(path, root, raw);
+                    stats.FilesModified++;
+
+                    if (hadCustomerOffer &&
+                        root["IsContractOffered"]?.Type == JTokenType.Boolean &&
+                        !root["IsContractOffered"].Value<bool>())
+                    {
+                        TryClearSiblingMessageResponses(Path.GetDirectoryName(path), stats, Skip);
+                    }
                 }
-
-                bool hadCustomerOffer = rootType == "CustomerData" &&
-                    root["IsContractOffered"]?.Type == JTokenType.Boolean &&
-                    root["IsContractOffered"].Value<bool>();
-
-                bool changed = ScrubObject(root, stats, ctx);
-                if (!changed) continue;
-
-                WriteJsonAtomically(path, root, raw);
-                stats.FilesModified++;
-
-                if (hadCustomerOffer &&
-                    root["IsContractOffered"]?.Type == JTokenType.Boolean &&
-                    !root["IsContractOffered"].Value<bool>())
+                catch (Exception ex)
                 {
-                    TryClearSiblingMessageResponses(Path.GetDirectoryName(path), stats, Skip);
+                    Skip(path, $"Could not clean '{path}': {ex.Message}");
                 }
             }
 
