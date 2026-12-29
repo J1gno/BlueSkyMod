@@ -52,14 +52,14 @@ using S1Npc = Il2CppScheduleOne.NPCs.NPC;
 [assembly: System.Reflection.AssemblyMetadata("MMP.Categories", "BlueSkyMod")]
 [assembly: System.Reflection.AssemblyMetadata("MMP.Description", "Adds Heavenly Pure Ephedrine, Liquid Meth (Blue), Blue Sky Meth, the exclusive 99.1% Pure effect, 8-language localization, co-op held visuals, and a safe mid-save uninstaller.")]
 [assembly: System.Reflection.AssemblyMetadata("MMP.DescriptionDe", "Fügt himmlisches Reines Ephedrin, Flüssiges Meth (Blau), Blue Sky Meth, den exklusiven 99,1%-Rein-Effekt, 8 Sprachen, Koop-Visuals und einen sicheren Mid-Save-Uninstaller hinzu.")]
-[assembly: System.Reflection.AssemblyMetadata("MMP.Changelog", "v1.9.7: Schedule I 0.4.9 support. Fixed co-op sync: host settings now actually reach every player, only the host can change them, and the host's Standard/Instant Unlock variant applies to all. Fixed asking prices, Lab Oven yields above 20 and uninstall leftovers. All players need v1.9.7.")]
+[assembly: System.Reflection.AssemblyMetadata("MMP.Changelog", "v1.9.8: Pure Ephedrine stacks to 20 like other items. Fixed uninstall stopping at a blocked save file, settings staying locked after a failed join, and customers losing the next drug's eye color. All players need v1.9.8.")]
 
 namespace BlueSkyMod
 {
     public partial class Main : MelonMod
     {
         // Bump ModVersion when publishing a new release.
-        public const string ModVersion = "1.9.7";
+        public const string ModVersion = "1.9.8";
         // Build variant is controlled by the `INSTANT_UNLOCK` define in BlueSkyMod_InstantUnlock.csproj.
 #if INSTANT_UNLOCK
         private const string BuildVariant = "InstantUnlock";

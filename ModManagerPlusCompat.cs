@@ -537,15 +537,11 @@ namespace BlueSkyMod
         {
             return
                 $"v{ModVersion} ({BuildVariant})\n" +
-                "- Supports Schedule I 0.4.9.\n" +
-                "- Fixed co-op sync: host settings now actually reach every player, including late joiners and lobbies opened mid-game.\n" +
-                "- Only the host can change Blue Sky settings; the host's Standard/Instant Unlock variant applies to everyone.\n" +
-                "- Clients can't buy Pure Ephedrine until the host's settings arrive, so prices never mismatch.\n" +
-                "- The host is told when a player has no Blue Sky Mod or a different version.\n" +
-                "- Asking prices stay within the game's $999 cap and follow price and 99.1% Pure bonus changes, also ones made in the main menu.\n" +
-                "- Lab Oven yield is limited to 20: larger batches could never be collected.\n" +
-                "- Uninstall also cleans supplier order messages, reports files it could not clean, and the mod turns back on for restored backups.\n" +
-                "- All players need v1.9.7.";
+                "- Pure Ephedrine now stacks to 20, like other items. Older settings above 20 count as 20.\n" +
+                "- Uninstall no longer stops when one save file is blocked: it cleans the rest and tells you what it skipped.\n" +
+                "- Settings no longer stay locked after a failed co-op join.\n" +
+                "- Customers who take another drug after Blue Sky now get that drug's eye color.\n" +
+                $"- All players need v{ModVersion}.";
         }
 
         private static Assembly FindLoadedAssembly(string simpleName)
