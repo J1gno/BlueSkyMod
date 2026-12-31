@@ -436,6 +436,7 @@ namespace BlueSkyMod
             if (el == null) return;
             if (appliesLive != null) Invoke(el, "Applies", appliesLive);
             if (enabledIf != null)   Invoke(el, "EnabledIf", enabledIf);
+            Invoke(el, "HostOnly"); // ModManagerPlus 1.6+ (skipped on older ones): tells co-op guests why the setting is locked, also in its phone app
             Invoke(el, "Hint", hintEn, hintDe);
         }
 
@@ -537,10 +538,8 @@ namespace BlueSkyMod
         {
             return
                 $"v{ModVersion} ({BuildVariant})\n" +
-                "- Pure Ephedrine now stacks to 20, like other items. Older settings above 20 count as 20.\n" +
-                "- Uninstall no longer stops when one save file is blocked: it cleans the rest and tells you what it skipped.\n" +
-                "- Settings no longer stay locked after a failed co-op join.\n" +
-                "- Customers who take another drug after Blue Sky now get that drug's eye color.\n" +
+                "- Updated for ModManagerPlus 1.8.0.\n" +
+                "- Co-op guests are now told that only the host can change Blue Sky settings.\n" +
                 $"- All players need v{ModVersion}.";
         }
 
